@@ -1,0 +1,106 @@
+/**
+ * styles/themes.css
+ * 主题配色与氛围背景变量表。
+ * DIY 提示：修改这里的颜色变量，或者新增一个 `body[data-backdrop="my-theme"]` 块，刷新页面立即生效！
+ */
+
+:root {
+  color-scheme: dark;
+  --font-sans: "Microsoft YaHei UI", "PingFang SC", system-ui, -apple-system, sans-serif;
+  --font-serif: "Songti SC", "Noto Serif SC", "SimSun", Georgia, serif;
+  --font-mono: ui-monospace, "Cascadia Code", Consolas, monospace;
+
+  /* Default Modern Nocturnal Palette (Style A & C) */
+  --bg-base: #11131b;
+  --bg-sidebar: rgba(16, 18, 28, 0.92);
+  --bg-workbench: rgba(18, 20, 31, 0.95);
+  --bg-surface: rgba(255, 255, 255, 0.045);
+  --bg-surface-hover: rgba(255, 255, 255, 0.085);
+  --bg-panel: #181b27;
+  --bg-input: rgba(10, 12, 19, 0.65);
+
+  --border: rgba(255, 255, 255, 0.11);
+  --border-strong: rgba(255, 255, 255, 0.2);
+
+  --text-main: #f3ece2;
+  --text-muted: #a6a3b0;
+  --text-dim: #777485;
+
+  --accent: #eab875;
+  --accent-hover: #ffd196;
+  --accent-soft: rgba(234, 184, 117, 0.16);
+  --accent-border: rgba(234, 184, 117, 0.38);
+  --accent-ink: #2b1a09;
+
+  --ok: #6ee7b7;
+  --ok-bg: rgba(16, 185, 129, 0.14);
+  --ok-border: rgba(52, 211, 153, 0.35);
+
+  --info: #7dd3fc;
+  --info-bg: rgba(14, 165, 233, 0.14);
+  --info-border: rgba(56, 189, 248, 0.35);
+
+  --warn: #fbbf24;
+  --warn-bg: rgba(245, 158, 11, 0.14);
+  --warn-border: rgba(251, 191, 36, 0.36);
+
+  --danger: #fda4af;
+  --danger-bg: rgba(244, 63, 94, 0.15);
+  --danger-border: rgba(251, 113, 133, 0.35);
+
+  --msg-font-size: 15px;
+  --radius-sm: 8px;
+  --radius-md: 12px;
+  --radius-lg: 16px;
+}
+
+/* Style B: Warm Starlight Espresso & Gold Palette */
+body[data-layout="starlight-2pane"] {
+  --bg-base: #191716;
+  --bg-sidebar: #201d1b;
+  --bg-workbench: #25211f;
+  --bg-surface: #25211f;
+  --bg-surface-hover: #302925;
+  --bg-panel: #25211f;
+  --bg-input: #1b1816;
+  --border: #3b3431;
+  --border-strong: #57493e;
+  --text-main: #f4eadc;
+  --text-muted: #aba19a;
+  --text-dim: #7d736c;
+  --accent: #e9b778;
+  --accent-hover: #ffd29a;
+  --accent-soft: #3b3028;
+  --accent-border: #6b5239;
+}
+
+/* Atmospheric Backdrops */
+body[data-backdrop="snow-inn"] {
+  background:
+    radial-gradient(ellipse at 78% 15%, rgba(234, 184, 117, 0.20) 0%, transparent 46%),
+    radial-gradient(ellipse at 18% 84%, rgba(92, 126, 196, 0.18) 0%, transparent 52%),
+    linear-gradient(158deg, #121522 0%, #191826 48%, #101018 100%);
+}
+
+body[data-backdrop="xianxia"] {
+  background:
+    radial-gradient(ellipse at 82% 18%, rgba(84, 196, 176, 0.19) 0%, transparent 48%),
+    radial-gradient(ellipse at 18% 76%, rgba(126, 108, 212, 0.19) 0%, transparent 52%),
+    linear-gradient(155deg, #0e1820 0%, #131a2a 52%, #0d1018 100%);
+}
+
+body[data-backdrop="amber-hearth"] {
+  background:
+    radial-gradient(ellipse at 52% 14%, rgba(235, 148, 72, 0.22) 0%, transparent 52%),
+    radial-gradient(ellipse at 82% 88%, rgba(164, 82, 54, 0.17) 0%, transparent 48%),
+    linear-gradient(180deg, #1d1614 0%, #171312 60%, #110e0d 100%);
+}
+
+body[data-backdrop="minimal-dark"] {
+  background: #14151a;
+}
+
+/* Style B keeps calm espresso background unless user explicitly switches */
+body[data-layout="starlight-2pane"][data-backdrop="snow-inn"] {
+  background: #191716;
+}

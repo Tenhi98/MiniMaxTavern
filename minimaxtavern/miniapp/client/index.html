@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MiniMaxTavern · 原生酒馆</title>
+  <link rel="stylesheet" href="/styles/themes.css" />
+  <link rel="stylesheet" href="/styles/base.css" />
+  <link rel="stylesheet" href="/styles/layouts.css" />
+  <script type="module" src="/app.js"></script>
+</head>
+<body data-layout="modern-3pane" data-backdrop="snow-inn">
+  <div id="app" class="app-root">
+    <div class="boot-screen">
+      <div class="boot-mark">✦</div>
+      <h2>正在打开 MiniMaxTavern…</h2>
+      <p>原生本地服务启动中</p>
+    </div>
+  </div>
+
+  <!-- Hidden file inputs for card import and avatar upload -->
+  <input type="file" id="card-file-input" hidden accept=".png,.json" />
+  <input type="file" id="avatar-file-input" hidden accept=".png,image/png" />
+  <input type="file" id="regex-file-input" hidden accept=".json,application/json" />
+  <input type="file" id="preset-file-input" hidden accept=".json,application/json" />
+  <input type="file" id="chat-backup-input" hidden accept=".json,application/json" />
+
+  <!-- Global modal container -->
+  <div id="modal-root" class="modal-backdrop" hidden></div>
+
+  <!-- Toast notifications & Drag-and-drop overlay -->
+  <div id="toast" class="toast" role="status" hidden></div>
+  <div id="drop-overlay" class="drop-overlay">
+    <div class="drop-box">
+      <div class="drop-icon">✦</div>
+      <strong>松开即可导入角色卡</strong>
+      <span>支持标准 CCv2 / CCv3 PNG 与 JSON（16 MB 以内）</span>
+    </div>
+  </div>
+</body>
+</html>

@@ -1,0 +1,15 @@
+{
+  "schemaVersion": 1,
+  "name": "minimaxtavern-bridge",
+  "displayName": "MiniMaxTavern · 账号额度连接桥",
+  "version": "2.0.3",
+  "description": "在 MiniMax Code 会话中为 MiniMaxTavern 提供纯文本角色推理，支持自定义系统提示词、长卡大输出上限与跨模型切换（M4 / DeepSeek / M3.1 等）。不读取工作对话，不调用编程工具。",
+  "author": "MiniMaxTavern",
+  "icon": "icon.png",
+  "category": "Other",
+  "exampleQueries": [],
+  "apps": [],
+  "mcpServers": [],
+  "skills": [],
+  "hooks": ["hooks/hooks.json"]
+}
