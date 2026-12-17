@@ -1,4 +1,4 @@
-# MiniMaxTavern · 原生运行在 MiniMax Code 的类 SillyTavern 酒馆插件（v2.2.0）
+# MiniMaxTavern · 专为 MiniMax Code 开发的角色扮演酒馆插件（v2.2.0）
 
 **v2.2.0 角色卡导出**  在卡库、角色卡编辑器或工作台点「另存为…」，即可选择 PNG、JSON 或 ZIP（同时包含 PNG 和 JSON）。导出前请先保存编辑。卡库的「导出全部角色卡」会将所有 PNG 卡打包成 ZIP。
 
@@ -8,16 +8,16 @@
 
 ---
 
-## 一键让 AI Harness（MiniMax Code / DSH / Claude Code）自动安装与配置
+## 在 MiniMax Code 中一键安装
 
-把下面这段话直接复制发给 **MiniMax Code** 或其他 **AI Harness**：
+MiniMaxTavern 仅支持在 **MiniMax Code** 中运行。将下面两行复制到 MiniMax Code 的对话框并发送即可。
 
 ```text
 请帮我安装并配置 MiniMaxTavern 轻应用插件：https://github.com/Tenhi98/MiniMaxTavern
 请先克隆该仓库到临时目录，仔细阅读根目录的 INSTALL-FOR-AI.md 并严格按步骤完成部署、配对验证与临时文件清理。
 ```
 
-AI 会自动为你：
+MiniMax Code 会完成以下步骤
 1. 拉取最新代码并安装主轻应用 `minimaxtavern` 与账号连接桥 `minimaxtavern-bridge` 到你本机的 `~/.minimax/plugins/`；
 2. 在**你的本机**随机生成一把只属于你的 256-bit（64 位十六进制）防重放配对密钥，只连接**你自己当前登录的 MiniMax Code 账号**；
 3. 自动完成安装完整性核验并清理临时克隆目录，无损保留已有存档与角色卡。

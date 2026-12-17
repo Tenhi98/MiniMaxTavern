@@ -1,4 +1,4 @@
-# MiniMaxTavern · 原生运行在 MiniMax Code 的类 ST 酒馆插件（v2.2.0）
+# MiniMaxTavern · 专为 MiniMax Code 开发的角色扮演酒馆插件（v2.2.0）
 
 **v2.2.0 角色卡导出**  在卡库、角色卡编辑器或工作台点「另存为…」，即可选择 PNG、JSON 或 ZIP（同时包含 PNG 和 JSON）。导出前请先保存编辑。卡库的「导出全部角色卡」会将所有 PNG 卡打包成 ZIP。
 

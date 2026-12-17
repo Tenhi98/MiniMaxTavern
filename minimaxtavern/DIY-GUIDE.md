@@ -1,7 +1,7 @@
-# MiniMaxTavern DIY 改造地图（写给玩家 & 任意大模型）
+# MiniMaxTavern 玩家自定义指南
 
 欢迎把 **MiniMaxTavern** 改成完全属于你的样子！
-本项目刻意采用了**零编译、零压缩、清晰分模块**的原生结构：**无论你用 MiniMax Code，还是用 Claude / GPT / Gemini 等其他大模型，只要打开这个插件文件夹改完代码，前端直接按 `Ctrl + R` 刷新页面就能看到效果！**
+修改已安装插件的前端文件后，在 MiniMax Code 中打开酒馆，按 `Ctrl + R` 刷新即可查看效果，无需编译。
 
 ---
 

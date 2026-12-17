@@ -1,6 +1,6 @@
-# INSTALL-FOR-AI · AI Harness 自动安装与配置协议
+# MiniMaxTavern · MiniMax Code 自动安装与配置指南
 
-本文档面向 **MiniMax Code、DSH、Claude Code 等 AI Coding Agent / Harness**，提供幂等、跨平台、零隐私泄露的 **MiniMaxTavern** 一键安装与核验步骤。
+MiniMaxTavern 仅支持 **MiniMax Code**。本指南供 MiniMax Code 在用户本机安装酒馆轻应用、配置账号连接桥并核验安装结果。
 
 ## 必须遵守的安全边界（Safety Rules）
 
@@ -11,7 +11,7 @@
 
 ---
 
-## 标准安装步骤（AI Harness 按顺序执行）
+## 安装步骤（由 MiniMax Code 按顺序执行）
 
 ### 第 1 步：确定临时目录与系统平台
 
