@@ -19,6 +19,7 @@ import { selectWorldEntries, validateChatWorldPrefs, DEFAULT_WORLD_BUDGET } from
 import { assemblePrompt, assembleGroupPrompt, buildSummaryPrompt, expandMacros } from './core/prompt.mjs';
 import { createHostModelCatalog } from './core/host-models.mjs';
 import { parseImportedPresetJson, exportPresetToJson } from './core/preset-io.mjs';
+import { createZip } from './core/zip.mjs';
 import { applyVariableUpdatesFromText, getEffectiveChatVariables } from './core/variables.mjs';
 import { normalizeRegexList, normalizeRegexScript, testRegexRule } from './core/regex.mjs';
 import { completeWithCustomApi, testCustomApiProfile } from './providers/openai-compatible.mjs';
@@ -31,6 +32,7 @@ import {
 } from './providers/media.mjs';
 
 const NODE_DIR = fileURLToPath(new URL('.', import.meta.url));
+const MAX_LISTED_DIRS = 500;
 const SAMPLES_DIR = path.join(NODE_DIR, 'samples');
 
 export function createTavern(dataRoot, bridge, options = {}) {
@@ -642,6 +644,19 @@ export function createTavern(dataRoot, bridge, options = {}) {
       case 'card/delete':
         store.deleteCard(b.id);
         return buildFullState();
+
+      case 'card/export-save': {
+        const exported = exportCard(b.id, b.format);
+        return { ok: true, ...saveExportFile(exported.filename, exported.bytes, b.dir, b.name) };
+      }
+
+      case 'card/export-all-save': {
+        const exported = exportAllCards();
+        return { ok: true, count: exported.count, ...saveExportFile(exported.filename, exported.bytes, b.dir, b.name) };
+      }
+
+      case 'fs/list-dirs':
+        return listDirectories(b.dir);
 
       // ---------- Chats ----------
       case 'chat/new': {
@@ -1618,6 +1633,13 @@ export function createTavern(dataRoot, bridge, options = {}) {
   function exportCard(cardId, format = 'json') {
     const card = store.findCard(cardId);
     const safeName = card.name.replace(/[\\/:*?"<>|]/g, '_') || 'character';
+    if (format === 'zip') {
+      const entries = ['png', 'json'].map(type => {
+        const file = exportCard(cardId, type);
+        return { name: file.filename, data: file.bytes };
+      });
+      return { filename: safeName + '.zip', contentType: 'application/zip', bytes: createZip(entries) };
+    }
     if (format === 'png') {
       const avatarBuf = store.readAvatar(card.id);
       const pngBytes = exportCardToPNG(card, avatarBuf);
@@ -1633,6 +1655,121 @@ export function createTavern(dataRoot, bridge, options = {}) {
       contentType: 'application/json; charset=utf-8',
       bytes: jsonBytes
     };
+  }
+
+  /** 把卡库全部角色卡打成一个 ZIP（store 模式，零依赖）。 */
+  function exportAllCards() {
+    const cards = store.getCards();
+    if (!cards.length) throw new Error('卡库为空，没有可导出的角色卡');
+
+    const used = new Set();
+    const entries = cards.map(card => {
+      const base = card.name.replace(/[\\/:*?"<>|]/g, '_') || 'character';
+      let name = `${base}.png`;
+      let n = 2;
+      while (used.has(name.toLowerCase())) {
+        name = `${base}-${n}.png`;
+        n += 1;
+      }
+      used.add(name.toLowerCase());
+      return { name, data: exportCardToPNG(card, store.readAvatar(card.id)) };
+    });
+
+    const stamp = new Date().toISOString().slice(0, 19).replace(/[:T]/g, '-');
+    return {
+      filename: `minimaxtavern-cards-${stamp}.zip`,
+      contentType: 'application/zip',
+      bytes: createZip(entries),
+      count: entries.length
+    };
+  }
+
+  /** 导出目录：留空则用数据目录下的 exports/，否则用用户给的绝对路径。 */
+  function resolveExportDir(dir) {
+    const target = String(dir || '').trim();
+    if (!target) return path.join(dataRoot, '_minimaxtavern', 'exports');
+    if (!path.isAbsolute(target)) {
+      throw new Error('保存位置必须是绝对路径，例如 D:\\导出\\角色卡');
+    }
+    const resolved = path.resolve(target);
+    if (fs.existsSync(resolved) && !fs.statSync(resolved).isDirectory()) {
+      throw new Error('保存位置不是文件夹：' + resolved);
+    }
+    return resolved;
+  }
+
+  function readSubDirectories(dir) {
+    const out = [];
+    let entries = [];
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch {
+      return { dirs: out, truncated: false }; // 无权限或已被移除：当作没有子文件夹
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      try {
+        if (entry.isDirectory()) {
+          out.push({ name: entry.name, path: full });
+        } else if (entry.isSymbolicLink() && fs.statSync(full).isDirectory()) {
+          out.push({ name: entry.name, path: full });
+        }
+      } catch {
+        // 跳过无法访问的条目
+      }
+    }
+    out.sort((a, b) => a.name.localeCompare(b.name, 'zh-CN'));
+    if (out.length > MAX_LISTED_DIRS) {
+      return { dirs: out.slice(0, MAX_LISTED_DIRS), truncated: true };
+    }
+    return { dirs: out, truncated: false };
+  }
+
+  /** 导出位置选择窗口用：列出某个目录下的子文件夹。 */
+  function listDirectories(dir) {
+    const defaultDir = path.join(dataRoot, '_minimaxtavern', 'exports');
+    const target = String(dir || '').trim();
+
+    if (!target) {
+      fs.mkdirSync(defaultDir, { recursive: true });
+      const up = path.dirname(defaultDir);
+      const listed = readSubDirectories(defaultDir);
+      return { path: defaultDir, parent: up === defaultDir ? '' : up, dirs: listed.dirs, truncated: listed.truncated, defaultDir };
+    }
+
+    const resolved = path.resolve(target);
+    let stat;
+    try {
+      stat = fs.statSync(resolved);
+    } catch {
+      throw new Error('目录不存在：' + resolved);
+    }
+    if (!stat.isDirectory()) throw new Error('这不是一个文件夹：' + resolved);
+
+    const up = path.dirname(resolved);
+    const listed = readSubDirectories(resolved);
+    return { path: resolved, parent: up === resolved ? '' : up, dirs: listed.dirs, truncated: listed.truncated, defaultDir };
+  }
+
+  /** 把导出结果写进目标目录，同名自动加序号，返回落盘路径。 */
+  function saveExportFile(filename, bytes, targetDir, name) {
+    const dir = resolveExportDir(targetDir);
+    const ext = path.extname(filename);
+    const stem = String(name ?? path.basename(filename, ext)).trim().replace(/\.(png|json|zip)$/i, '');
+    if (!stem || stem.length > 180 || /[\\/:*?"<>|\x00-\x1f]|[. ]$/.test(stem) ||
+        /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)/i.test(stem)) {
+      throw new Error('文件名无效，请换一个名称，文件夹请填在保存位置');
+    }
+    fs.mkdirSync(dir, { recursive: true });
+    for (let n = 1; ; n++) {
+      const target = path.join(dir, stem + (n === 1 ? '' : '-' + n) + ext);
+      try {
+        fs.writeFileSync(target, bytes, { flag: 'wx' });
+        return { path: target, dir, filename: path.basename(target), bytes: bytes.length };
+      } catch (error) {
+        if (error.code !== 'EEXIST') throw error;
+      }
+    }
   }
 
   function exportRegex(cardId = '') {
@@ -1727,6 +1864,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
     generateTurn,
     abortGeneration,
     exportCard,
+    exportAllCards,
     exportRegex,
     exportPreset,
     exportChat,

@@ -176,8 +176,11 @@ export function renderCardEditorModal({ card, worldbooks = [], tab = 'profile', 
       </div>
 
       <div class="modal-foot" style="justify-content:space-between;">
-        <div>
-          ${!isNew ? `<button class="btn-xs btn-danger" data-action="card-delete-confirm" data-id="${escapeHtml(c.id)}">删除角色卡</button>` : ''}
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          ${!isNew ? `
+            <button class="btn-xs btn-danger" data-action="card-delete-confirm" data-id="${escapeHtml(c.id)}">删除角色卡</button>
+            <button class="btn-xs btn-soft" data-action="card-export-save" data-id="${escapeHtml(c.id)}" title="将已保存的角色卡另存为 PNG、JSON 或 ZIP">另存为…</button>
+          ` : ''}
         </div>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button class="btn-outline" data-action="close-modal">取消</button>
@@ -320,6 +323,83 @@ export function renderPanelModal({ title, bodyHtml }) {
 /**
  * 创建平行分支弹窗
  */
+/**
+ * 导出位置选择弹窗：可选格式、可直接输入路径、可点选子文件夹逐级进入。
+ */
+export function renderExportDirModal({
+  mode = 'card',
+  cardId = '',
+  cardName = '',
+  format = 'png',
+  dir = '',
+  parent = '',
+  dirs = [],
+  truncated = false,
+  defaultDir = '',
+  error = ''
+}) {
+  const isAll = mode === 'all';
+  return `
+    <div class="modal-dialog" role="dialog" aria-modal="true">
+      <div class="modal-head">
+        <h2>${isAll ? '全部角色卡另存为' : '角色卡另存为'}</h2>
+        <button class="btn-xs btn-outline" data-action="close-modal">✕ 关闭</button>
+      </div>
+
+      <div class="modal-body" style="display:flex;flex-direction:column;gap:10px;">
+        <small>当前窗口未开放系统另存为，可在此指定保存位置。同名文件会自动编号。</small>
+        <div class="field">
+          <label for="export-name">文件名（自动添加扩展名）</label>
+          <input id="export-name" value="${escapeHtml(cardName)}" maxlength="180" />
+        </div>
+        ${isAll ? '<small>ZIP 压缩包（全部 PNG 角色卡）</small>' : `
+          <div class="field">
+            <label for="export-format-select">保存类型</label>
+            <select id="export-format-select">
+              <option value="png">PNG 角色卡</option>
+              <option value="json" ${format === 'json' ? 'selected' : ''}>JSON 角色卡</option>
+              <option value="zip" ${format === 'zip' ? 'selected' : ''}>ZIP（PNG + JSON）</option>
+            </select>
+          </div>`}
+
+        <div class="field">
+          <label for="export-dir-input">保存位置</label>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <input type="text" id="export-dir-input" style="flex:1;min-width:0;" value="${escapeHtml(dir)}" placeholder="例如：D:\\导出\\角色卡" />
+            <button class="btn-xs btn-outline" data-action="export-dir-select">全选路径</button>
+          </div>
+        </div>
+
+        ${error ? `<small role="alert" style="color:#e06c75;">${escapeHtml(error)}</small>` : ''}
+
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn-xs btn-outline" data-action="export-dir-go">转到该目录</button>
+          <button class="btn-xs btn-outline" data-action="export-dir-up" ${parent ? '' : 'disabled'}>⬆ 上一级</button>
+          <button class="btn-xs btn-outline" data-action="export-dir-default">回到默认目录</button>
+        </div>
+
+        <div class="panel-card" style="max-height:240px;overflow:auto;">
+          ${dirs.length
+            ? dirs.map(d => `
+                <button class="btn-xs btn-outline" style="display:block;width:100%;text-align:left;margin-bottom:4px;"
+                  data-action="export-dir-enter" data-value="${escapeHtml(d.path)}">📁 ${escapeHtml(d.name)}</button>
+              `).join('')
+            : '<small>这个文件夹里没有子文件夹，可以直接导出到当前位置。</small>'}
+          ${truncated ? '<small>子文件夹太多，只显示前 500 个；可以直接在上方输入完整路径。</small>' : ''}
+        </div>
+      </div>
+
+      <div class="modal-foot" style="justify-content:space-between;">
+        <small id="export-dir-preview" style="min-width:0;overflow-wrap:anywhere;flex:1;user-select:text;">保存至：${escapeHtml(dir || '（未选择）')}</small>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn-outline" data-action="close-modal">取消</button>
+          <button class="btn-primary" data-action="export-dir-confirm" data-id="${escapeHtml(cardId)}" data-value="${isAll ? 'all' : 'card'}">保存</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
 export function renderBranchModal({ floorIndex, defaultTitle, isUserFloor }) {
   return `
     <div class="modal-dialog narrow" role="dialog" aria-modal="true">

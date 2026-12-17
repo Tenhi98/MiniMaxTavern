@@ -1,4 +1,8 @@
-# MiniMaxTavern · 原生运行在 MiniMax Code 的类 SillyTavern 酒馆插件（v2.1.0）
+# MiniMaxTavern · 原生运行在 MiniMax Code 的类 SillyTavern 酒馆插件（v2.2.0）
+
+**v2.2.0 角色卡导出**  在卡库、角色卡编辑器或工作台点「另存为…」，即可选择 PNG、JSON 或 ZIP（同时包含 PNG 和 JSON）。导出前请先保存编辑。卡库的「导出全部角色卡」会将所有 PNG 卡打包成 ZIP。
+
+优先使用系统「另存为」窗口。若宿主未开放此功能，酒馆会提供可改名的保存窗口，支持全选路径，拖选到窗口外或点击背景时仍保留输入。
 
 **零 SillyTavern 依赖 · 零 `node_modules` · 零编程工具权限 · 包体 < 1 MB · 开源可自由 DIY**
 
@@ -31,7 +35,7 @@ AI 会自动为你：
 
 ---
 
-## ✨ 核心功能一览（v2.1.0）
+## ✨ 核心功能一览（v2.2.0）
 
 - **双模型文字推理通道**：
   - **通道 1 · MiniMax Code 账号连接桥 v3（默认免 Key）**：直接借用你主窗口登录的账号额度，支持跨模型选择（M4 / DeepSeek / M3.1-Flash / M3 / 自定义 `provider/model`）、自定义 System Prompt、高 `maxTokens`、真·秒停取消。

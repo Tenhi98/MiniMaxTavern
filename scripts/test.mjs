@@ -28,6 +28,7 @@ import { applyRegexRules } from '../minimaxtavern/miniapp/node/core/regex.mjs';
 import { applyDisplayRegex, stripRawRichMarkup } from '../minimaxtavern/miniapp/client/renderer/regex.js';
 import { extractRichBlocks, buildSandboxSrcdoc } from '../minimaxtavern/miniapp/client/renderer/sandbox.js';
 import { cleanTextForSpeech } from '../minimaxtavern/miniapp/client/renderer/tts.js';
+import { saveCardAs, cardFileStem } from '../minimaxtavern/miniapp/client/card-save.js';
 import { rollDiceNotation } from '../minimaxtavern/miniapp/client/panels/widgets.js';
 import { createAccountBridge } from '../minimaxtavern/miniapp/node/providers/account-bridge.mjs';
 import { start } from '../minimaxtavern/miniapp/node/server.mjs';
@@ -522,6 +523,46 @@ try {
   assert.equal(exportPngRes.status, 200);
   const exportedPngBuf = Buffer.from(await exportPngRes.arrayBuffer());
   assert.equal(readPNGCard(exportedPngBuf).data.data.name, '青云长老');
+
+  // Mock only the OS picker and file handle. Use the actual local export routes.
+  {
+    const card = cardRes.card;
+    const stem = cardFileStem(card);
+    const originalFetch = globalThis.fetch;
+    const previousWindow = globalThis.window;
+    try {
+      globalThis.window = {};
+      globalThis.fetch = (url, opts) => originalFetch(new URL(url, baseUrl), opts);
+      assert.equal(await saveCardAs(card, stem), null);
+      window.showSaveFilePicker = () => { throw new DOMException('', 'AbortError'); };
+      assert.equal(await saveCardAs(card, stem), '');
+      for (const [item, name] of [[card, '改名.png'], [card, '新名字.JSON'], [card, '两种.zip'], [null, '全部.zip']]) {
+        const chunks = [];
+        window.showSaveFilePicker = options => {
+          assert.equal(options.types.length, item ? 3 : 1);
+          assert.ok(options.suggestedName.endsWith(item ? '.png' : '.zip'));
+          return { name, createWritable: () => new WritableStream({ write: chunk => chunks.push(chunk) }) };
+        };
+        assert.equal(await saveCardAs(item, cardFileStem(item)), name);
+        const bytes = Buffer.concat(chunks);
+        if (name.endsWith('.png')) assert.equal(readPNGCard(bytes).data.data.name, stem);
+        else if (name.endsWith('.JSON')) assert.equal(JSON.parse(bytes).data.name, stem);
+        else {
+          assert.equal(bytes.readUInt32LE(0), 0x04034b50);
+          assert.equal(bytes.readUInt32LE(bytes.length - 22), 0x06054b50);
+          if (item) assert.equal(bytes.readUInt16LE(bytes.length - 12), 2);
+        }
+      }
+    } finally {
+      globalThis.fetch = originalFetch;
+      if (previousWindow === undefined) delete globalThis.window;
+      else globalThis.window = previousWindow;
+    }
+    const save = { id: card.id, name: '另存测试', format: 'png', dir: tmpRoot };
+    assert.equal((await api('card/export-save', save)).filename, '另存测试.png');
+    assert.equal((await api('card/export-save', save)).filename, '另存测试-2.png');
+    console.log('角色卡另存为测试通过');
+  }
 
   // Verify all 3 built-in ASCII sample cards load via card/demo
   const demoYunlan = await api('card/demo', { sample: 'yunlan' });

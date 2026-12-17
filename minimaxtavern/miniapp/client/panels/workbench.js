@@ -385,8 +385,7 @@ export function renderCardPersonaPanel({ state, chat }) {
           <small style="line-height:1.6;">${escapeHtml(card.summary || '暂无简介')}</small>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
             <button class="btn-xs btn-soft" data-action="open-card-editor" data-id="${escapeHtml(card.id)}">打开角色工坊编辑</button>
-            <a class="btn-xs btn-outline" style="text-decoration:none;" href="/api/card/export/${escapeHtml(card.id)}?format=png" download>导出 PNG</a>
-            <a class="btn-xs btn-outline" style="text-decoration:none;" href="/api/card/export/${escapeHtml(card.id)}?format=json" download>导出 JSON</a>
+            <button class="btn-xs btn-soft" data-action="card-export-save" data-id="${escapeHtml(card.id)}" title="将已保存的角色卡另存为 PNG、JSON 或 ZIP">另存为…</button>
           </div>
         </div>
       ` : `

@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "name": "minimaxtavern",
   "displayName": "MiniMaxTavern",
-  "version": "2.1.0",
+  "version": "2.2.0",
   "description": "原生运行在 MiniMax Code 的完整角色扮演酒馆：支持角色卡创作与 V2/V3 导入导出、可编辑世界书、社区预设导入、/存档与/读取存档、作者注释与长剧情摘要、多角色群聊、语音朗读与 MiniMax 原生生图/海螺视频（国内&国际双站）、正则与沙箱 HTML 状态栏及 DIY 小挂件，零编程工具权限。",
   "author": "MiniMaxTavern",
   "icon": "icon.png",

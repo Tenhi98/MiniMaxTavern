@@ -1,3 +1,4 @@
+import { saveCardAs, cardFileStem } from './card-save.js';
 /**
  * app.js
  * MiniMaxTavern 前端主控模块：
@@ -38,7 +39,8 @@ import {
   renderGroupEditorModal,
   renderImagePromptModal,
   renderVideoPromptModal,
-  renderWidgetEditorModal
+  renderWidgetEditorModal,
+  renderExportDirModal
 } from './panels/modals.js';
 
 const $ = (sel, root = document) => root.querySelector(sel);
@@ -556,7 +558,7 @@ function renderCardsGridHtml() {
           <div class="char-tile-actions">
             <button class="btn-xs btn-primary" data-action="new-chat" data-id="${escapeHtml(c.id)}">开始新故事</button>
             <button class="btn-xs btn-outline" data-action="open-card-editor" data-id="${escapeHtml(c.id)}">编辑</button>
-            <a class="btn-xs btn-outline" style="text-decoration:none;" href="/api/card/export/${escapeHtml(c.id)}?format=png" download>PNG</a>
+            <button class="btn-xs btn-soft" data-action="card-export-save" data-id="${escapeHtml(c.id)}" title="将已保存的角色卡另存为 PNG、JSON 或 ZIP">另存为…</button>
           </div>
         </div>
       `).join('')}
@@ -578,6 +580,7 @@ function renderCardsLibraryHtml() {
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
             <button class="btn-outline" data-action="import-card">＋ 导入角色卡</button>
+            <button class="btn-outline" data-action="card-export-all-save" title="将全部 PNG 角色卡另存为 ZIP">📦 导出全部角色卡</button>
             <button class="btn-outline" data-action="import-chat-backup">📥 恢复故事备份</button>
             <button class="btn-soft" data-action="open-group-editor">👥 新建群聊</button>
             <button class="btn-primary" data-action="open-card-editor">✎ 手写新建</button>
@@ -1204,6 +1207,8 @@ function renderModal() {
     });
   } else if (ui.modal === 'widget-editor') {
     html = renderWidgetEditorModal({ widget: ui.modalData?.widget || null });
+  } else if (ui.modal === 'export-dir') {
+    html = renderExportDirModal(ui.modalData || {});
   }
 
   root.innerHTML = html;
@@ -1604,6 +1609,29 @@ async function handleFileUpload(file) {
   reader.readAsDataURL(file);
 }
 
+/** 导出位置窗口：向后端要某个目录下的子文件夹，并刷新弹窗。 */
+async function loadExportDir(dir) {
+  const source = ui.modalData;
+  const data = { ...source };
+  try {
+    const res = await post('fs/list-dirs', { dir });
+    data.dir = res.path || '';
+    data.parent = res.parent || '';
+    data.dirs = res.dirs || [];
+    data.truncated = Boolean(res.truncated);
+    data.defaultDir = res.defaultDir || data.defaultDir || '';
+    data.error = '';
+  } catch (err) {
+    data.dir = dir;
+    data.error = err.message || '无法读取该目录';
+  }
+  if (ui.modalData !== source || ui.modal !== 'export-dir') return;
+  data.cardName = $('#export-name')?.value ?? data.cardName;
+  data.format = $('#export-format-select')?.value ?? data.format;
+  ui.modalData = data;
+  renderModal();
+}
+
 async function handleActionClick(btn) {
   const action = btn.dataset.action;
   const id = btn.dataset.id;
@@ -1655,6 +1683,73 @@ async function handleActionClick(btn) {
       case 'import-card':
         $('#card-file-input').click();
         return;
+
+      case 'card-export-save':
+      case 'card-export-all-save': {
+        const all = action === 'card-export-all-save';
+        const card = all ? null : ui.state.cards.find(c => c.id === id);
+        if (!all && !card) throw new Error('找不到这张角色卡');
+        const stem = cardFileStem(card);
+        const result = await saveCardAs(card, stem);
+        if (result !== null) {
+          if (result) showToast('已保存 ' + result);
+          return;
+        }
+        ui.modal = 'export-dir';
+        ui.modalData = { mode: all ? 'all' : 'card', cardId: id, cardName: stem, format: 'png' };
+        await loadExportDir('');
+        return;
+      }
+
+      case 'export-dir-select': {
+        const input = $('#export-dir-input');
+        input.focus();
+        input.select();
+        return;
+      }
+
+      case 'export-dir-go': {
+        const input = $('#export-dir-input');
+        await loadExportDir(input ? input.value.trim() : '');
+        return;
+      }
+
+      case 'export-dir-enter':
+        await loadExportDir(val || '');
+        return;
+
+      case 'export-dir-up':
+        await loadExportDir(ui.modalData?.parent || '');
+        return;
+
+      case 'export-dir-default':
+        await loadExportDir(ui.modalData?.defaultDir || '');
+        return;
+
+      case 'export-dir-confirm': {
+        const data = ui.modalData || {};
+        const input = $('#export-dir-input');
+        const dir = input ? input.value.trim() : '';
+        if (!dir) return showToast('请先填写或选择一个保存位置');
+
+        const name = $('#export-name').value.trim();
+        if (!name) return showToast('请输入文件名');
+        const format = $('#export-format-select')?.value || 'zip';
+        btn.disabled = true;
+        try {
+          const saved = await post(data.mode === 'all' ? 'card/export-all-save' : 'card/export-save',
+            { id: data.cardId, format, dir, name });
+          if (ui.modalData === data) {
+            ui.modal = null;
+            ui.modalData = null;
+            renderModal();
+          }
+          showToast('已保存 ' + saved.path);
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
 
       case 'load-demo': {
         const res = await post('card/demo', { sample: val });
@@ -3037,8 +3132,18 @@ function handleFieldInput(el) {
 
 // ==================== Global Listeners & Bootstrap ====================
 
+// 拖选输入框文字后在遮罩松开，也会产生以遮罩为目标的 click。
+let pressedBackdrop = false;
+document.addEventListener('pointerdown', e => {
+  pressedBackdrop = e.target === $('#modal-root');
+}, true);
+document.addEventListener('pointercancel', () => { pressedBackdrop = false; }, true);
+
 document.addEventListener('click', e => {
+  const startedOutside = pressedBackdrop;
+  pressedBackdrop = false;
   if (e.target === $('#modal-root')) {
+    if (ui.modal === 'export-dir' || !startedOutside) return;
     ui.modal = null;
     ui.modalData = null;
     renderModal();
@@ -3056,6 +3161,10 @@ document.addEventListener('change', e => {
 });
 
 document.addEventListener('input', e => {
+  if (e.target.id === 'export-dir-input') {
+    $('#export-dir-preview').textContent = '保存至：' + (e.target.value.trim() || '（未选择）');
+    return;
+  }
   if (e.isComposing) return;
   const el = e.target.closest('[data-input]');
   if (el && ui.state) handleFieldInput(el);

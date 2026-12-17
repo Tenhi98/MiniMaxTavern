@@ -149,7 +149,7 @@ export async function start({ listen, dataDir, signal, logger, bridgePort = 1865
         }
 
         if (pathname === '/health') {
-          return sendJson(200, { ok: true, name: 'MiniMaxTavern', version: '2.1.0' });
+          return sendJson(200, { ok: true, name: 'MiniMaxTavern', version: '2.2.0' });
         }
 
         if (/^\/api\/avatar\/[a-zA-Z0-9_-]{4,80}$/.test(pathname)) {
@@ -175,8 +175,18 @@ export async function start({ listen, dataDir, signal, logger, bridgePort = 1865
 
         if (/^\/api\/card\/export\/[a-zA-Z0-9_-]{4,80}$/.test(pathname)) {
           const cardId = pathname.slice('/api/card/export/'.length);
-          const format = parsedUrl.searchParams.get('format') === 'png' ? 'png' : 'json';
+          const format = parsedUrl.searchParams.get('format') || 'json';
           const exported = tavern.exportCard(cardId, format);
+          const encodedName = encodeURIComponent(exported.filename);
+          res.writeHead(200, {
+            'Content-Type': exported.contentType,
+            'Content-Disposition': `attachment; filename*=UTF-8''${encodedName}`
+          });
+          return res.end(exported.bytes);
+        }
+
+        if (pathname === '/api/card/export-all') {
+          const exported = tavern.exportAllCards();
           const encodedName = encodeURIComponent(exported.filename);
           res.writeHead(200, {
             'Content-Type': exported.contentType,
