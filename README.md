@@ -6,10 +6,10 @@
 
 ## 一键让 AI Harness（MiniMax Code / DSH / Claude Code）自动安装与配置
 
-把下面这句话（把 `<仓库地址>` 换成你的 GitHub 仓库 URL）直接复制发给 **MiniMax Code** 或其他 **AI Harness**：
+把下面这段话直接复制发给 **MiniMax Code** 或其他 **AI Harness**：
 
 ```text
-请帮我安装并配置 MiniMaxTavern 轻应用插件：<仓库地址>
+请帮我安装并配置 MiniMaxTavern 轻应用插件：https://github.com/Tenhi98/MiniMaxTavern
 请先克隆该仓库到临时目录，仔细阅读根目录的 INSTALL-FOR-AI.md 并严格按步骤完成部署、配对验证与临时文件清理。
 ```
 
@@ -53,7 +53,7 @@ AI 会自动为你：
 前提：已安装 Node.js >= 20 与 Git。
 
 ```bash
-git clone <仓库地址> minimaxtavern-src
+git clone https://github.com/Tenhi98/MiniMaxTavern.git minimaxtavern-src
 cd minimaxtavern-src
 node scripts/deploy.mjs
 ```
