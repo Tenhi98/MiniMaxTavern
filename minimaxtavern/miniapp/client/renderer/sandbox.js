@@ -1,3 +1,4 @@
+import { tr, getLocale } from '../i18n.js';
 /**
  * renderer/sandbox.js
  * 社区复杂卡 HTML 状态栏、交互终端与样式化卡片块的安全隔离沙箱管理器。
@@ -761,7 +762,7 @@ function buildCompatibilityShimScript({ frameId, floorIndex, charName, userName,
 /**
  * 构建完整、零外传的 `iframe[srcdoc]` HTML 文档。
  */
-export function buildSandboxSrcdoc(rawHtml, { frameId, floorIndex = 0, charName = '角色', userName = '旅人', rawMessageText = '', variables = null } = {}) {
+export function buildSandboxSrcdoc(rawHtml, { frameId, floorIndex = 0, charName = tr('角色'), userName = tr('旅人'), rawMessageText = '', variables = null } = {}) {
   const cspMeta = `<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline' https:; font-src https: data:; img-src https: data: blob:; connect-src 'none'; frame-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none';" />`;
   const baseStyle = `<style>
     html, body {
@@ -799,7 +800,7 @@ export function buildSandboxSrcdoc(rawHtml, { frameId, floorIndex = 0, charName 
     }
 
     return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${getLocale()}">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -815,7 +816,7 @@ ${bodyInner}
   }
 
   return `<!doctype html>
-<html lang="zh-CN">
+<html lang="${getLocale()}">
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -875,13 +876,13 @@ export function mountSandboxFrames(containerEl, specsMap, { onFillInput } = {}) 
     iframe.className = 'mt-sandbox-frame';
     iframe.setAttribute('sandbox', 'allow-scripts');
     iframe.setAttribute('referrerpolicy', 'no-referrer');
-    iframe.setAttribute('title', '卡片互动状态栏（安全隔离沙箱）');
+    iframe.setAttribute('title', tr("卡片互动状态栏（安全隔离沙箱）"));
     iframe.style.height = '180px';
     iframe.srcdoc = buildSandboxSrcdoc(spec.html, {
       frameId,
       floorIndex: spec.floorIndex ?? 0,
-      charName: spec.charName || '角色',
-      userName: spec.userName || '旅人',
+      charName: spec.charName || tr("角色"),
+      userName: spec.userName || tr("旅人"),
       rawMessageText: spec.rawMessageText || '',
       variables: spec.variables || null
     });
@@ -911,5 +912,5 @@ export function broadcastVariablesToSandboxes(variables) {
 }
 
 export function renderPlaceholderFallbackHtml(rawHtml) {
-  return `<div class="mt-sandbox-off">📦 已隐藏交互界面：${escapeHtml(rawHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || '状态面板')}</div>`;
+  return `<div class="mt-sandbox-off">${tr("📦 已隐藏交互界面：{0}", escapeHtml(rawHtml.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || tr("状态面板")))}</div>`;
 }

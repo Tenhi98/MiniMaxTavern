@@ -196,6 +196,7 @@ function expandMacros(text, charName, userName, variables = null) {
  * Evaluate and select entries across embedded book + linked/global independent worldbooks.
  */
 export function selectWorldEntries({
+  language,
   embeddedBook,
   linkedBooks = [],
   chat,
@@ -310,7 +311,7 @@ export function selectWorldEntries({
 
   for (let i = 0; i < candidates.length; i++) {
     const { entry, row, rank, hit } = candidates[i];
-    const header = `\n【${row.label}】\n`;
+    const header = language === 'en' ? `\n[${row.label}]\n` : `\n【${row.label}】\n`;
     const remaining = budget - totalUsedChars - header.length;
     if (remaining < 40) {
       row.reason += ' · 超出预算';

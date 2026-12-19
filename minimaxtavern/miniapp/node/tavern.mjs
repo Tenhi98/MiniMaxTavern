@@ -3,6 +3,8 @@
  * MiniMaxTavern 核心业务控制器：
  * 统筹角色卡工坊、多开场白、可编辑世界书、提示词预设、玩家人设、Swipe / 编辑 / 分支与双通道推理。
  */
+import { serviceError } from './locales/errors.mjs';
+import { forLanguage } from './locales/index.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -37,6 +39,18 @@ const SAMPLES_DIR = path.join(NODE_DIR, 'samples');
 
 export function createTavern(dataRoot, bridge, options = {}) {
   const store = createStore(dataRoot);
+  const tr = (source, ...args) => forLanguage(store.getSettingsRaw().language)(source, ...args);
+
+  // A language change must not rename the player partway through a story.
+  function chatPersona(chat, settings) {
+    const persona = store.findPersona(chat.personaId || settings.activePersonaId);
+    if (persona?.id === 'persona-default' && ['Traveler', '旅人'].includes(persona.name) &&
+        ['Traveler', '旅人'].includes(chat.user)) {
+      return { ...persona, name: chat.user };
+    }
+    return persona;
+  }
+
   const hostCatalog = createHostModelCatalog({ configPath: options.hostConfigPath });
 
   let activeGeneration = null; // { controller, chatId, startedAt }
@@ -57,7 +71,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
   function buildFullState() {
     return {
       cards: store.getCards().map(summarizeCard),
-      chats: store.getChatIndex(),
+      chats: store.getChatIndex().map(c => c.messageCount ? c : { ...c, excerpt: tr('新故事') }),
       worldbooks: store.getWorldbooks(),
       presets: store.getPresets(),
       personas: store.getPersonas(),
@@ -98,7 +112,9 @@ export function createTavern(dataRoot, bridge, options = {}) {
       : (bridgeStatus.sessionModel || bridgeStatus.model || '');
 
     return {
-      bridge: bridgeStatus,
+      bridge: bridgeStatus.failReason
+        ? { ...bridgeStatus, failReason: serviceError(settings.language, bridgeStatus.failReason) }
+        : bridgeStatus,
       hostModels,
       bridgeModel,
       effectiveBridgeModel,
@@ -136,7 +152,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
   function createNewChatForCard(card, { openingIndex, personaId, title = '' } = {}) {
     const settings = store.getSettingsRaw();
     const persona = store.findPersona(personaId || settings.activePersonaId);
-    const userName = persona?.name || '旅人';
+    const userName = persona?.name || tr('旅人');
     const options = card.openingsMeta?.options || [];
 
     let chosenOpening = null;
@@ -195,7 +211,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
   function createNewGroupChat(group, { personaId, title = '' } = {}) {
     const settings = store.getSettingsRaw();
     const persona = store.findPersona(personaId || settings.activePersonaId);
-    const userName = persona?.name || '旅人';
+    const userName = persona?.name || tr('旅人');
     const memberCards = group.memberIds.map(id => store.getCards().find(c => c.id === id)).filter(Boolean);
     if (!memberCards.length) {
       throw new Error('群聊成员对应的角色卡不存在');
@@ -204,8 +220,8 @@ export function createTavern(dataRoot, bridge, options = {}) {
     const firstSpeaker = memberCards[0];
     const now = Date.now();
     const firstIntro = group.description
-      ? `【群聊场景 · ${group.name}】\n${group.description}`
-      : (firstSpeaker.first_mes ? expandMacros(firstSpeaker.first_mes, firstSpeaker.name, userName) : `「欢迎来到 ${group.name}。」`);
+      ? tr("【群聊场景 · {0}】\n{1}", group.name, group.description)
+      : (firstSpeaker.first_mes ? expandMacros(firstSpeaker.first_mes, firstSpeaker.name, userName) : tr("「欢迎来到 {0}。」", group.name));
 
     const chat = {
       id: randomUUID(),
@@ -330,7 +346,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
 
     const settings = store.getSettingsRaw();
     const preset = store.findPreset(body?.presetId || settings.activePresetId);
-    const persona = store.findPersona(chat.personaId || settings.activePersonaId);
+    const persona = chatPersona(chat, settings);
     const provider = ['account-bridge', 'custom-api'].includes(body?.provider)
       ? body.provider
       : settings.activeProvider;
@@ -405,6 +421,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
     const prevVars = getEffectiveChatVariables({ ...chat, messages: historyForPrompt }, speakerCard);
     const assembled = group
       ? assembleGroupPrompt({
+          language: settings.language,
           group,
           speakerCard,
           memberCards,
@@ -420,6 +437,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
           continueMode: mode === 'continue'
         })
       : assemblePrompt({
+          language: settings.language,
           card: speakerCard,
           chat,
           preset,
@@ -488,7 +506,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
         }
       } catch (err) {
         if (genCtx.aborted || controller.signal.aborted || err?.message === '已手动停止生成') {
-          onEvent('stopped', { message: '已停止本次生成，草稿已保留' });
+          onEvent('stopped', { message: serviceError(settings.language, '已停止本次生成，草稿已保留') });
           return { stopped: true };
         }
         throw err;
@@ -612,10 +630,16 @@ export function createTavern(dataRoot, bridge, options = {}) {
           xingdeng: 'star.png',
           dengta: 'dengta.json'
         };
-        const fileName = nameMap[b.sample] || 'yunlan.json';
+        const sample = Object.hasOwn(nameMap, b.sample) ? b.sample : 'yunlan';
+        const english = store.getSettingsRaw().language === 'en';
+        const fileName = english ? sample + '.en.json' : nameMap[sample];
         const samplePath = path.join(SAMPLES_DIR, fileName);
         if (!fs.existsSync(samplePath)) throw new Error('内置示例角色卡未找到');
-        const buf = fs.readFileSync(samplePath);
+        let buf = fs.readFileSync(samplePath);
+        if (english && sample === 'xingdeng') {
+          const portrait = fs.readFileSync(path.join(SAMPLES_DIR, 'star.png'));
+          buf = exportCardToPNG(parseImportedCardBuffer(buf).card, portrait);
+        }
         const { card, avatarBuffer } = parseImportedCardBuffer(buf);
         const savedCard = store.upsertCard(card, avatarBuffer);
         const chat = createNewChatForCard(savedCard);
@@ -806,16 +830,17 @@ export function createTavern(dataRoot, bridge, options = {}) {
         const chat = store.loadChat(b.id);
         const card = store.findCard(chat.cardId);
         const settings = store.getSettingsRaw();
-        const persona = store.findPersona(chat.personaId || settings.activePersonaId);
+        const persona = chatPersona(chat, settings);
         const tempChat = b.prefs ? { ...chat, world: validateChatWorldPrefs(b.prefs) } : chat;
         const linkedBooks = getLinkedBooksForChat(card, tempChat);
         const world = selectWorldEntries({
+          language: settings.language,
           embeddedBook: card.embeddedBook,
           linkedBooks,
           chat: tempChat,
           inputText: String(b.text || '').trim().slice(0, 8000),
-          charName: card.name || '角色',
-          userName: persona?.name || tempChat.user || '旅人',
+          charName: card.name || tr('角色'),
+          userName: persona?.name || tempChat.user || tr('旅人'),
           variables: getEffectiveChatVariables(tempChat, card)
         });
         return {
@@ -991,11 +1016,14 @@ export function createTavern(dataRoot, bridge, options = {}) {
         };
       }
 
-      case 'regex/test':
-        return testRegexRule(b.rule, b.sample, {
-          charName: b.charName || '角色',
-          userName: b.userName || '旅人'
+      case 'regex/test': {
+        const result = testRegexRule(b.rule, b.sample, {
+          charName: b.charName || tr('角色'),
+          userName: b.userName || tr('旅人')
         });
+        if (result.error) result.error = serviceError(store.getSettingsRaw().language, result.error);
+        return result;
+      }
 
       // ---------- Worldbooks ----------
       case 'worldbook/save': {
@@ -1021,7 +1049,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
         return buildFullState();
 
       case 'preset/import': {
-        const parsed = parseImportedPresetJson(b.preset || b.data, b.filename || '导入的预设');
+        const parsed = parseImportedPresetJson(b.preset || b.data, b.filename || tr("导入的预设"));
         const preset = store.upsertPreset(parsed);
         if (b.activate !== false) {
           store.updateSettings({ activePresetId: preset.id });
@@ -1066,7 +1094,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
         const chat = store.loadChat(b.id);
         const settings = store.getSettingsRaw();
         const preset = store.findPreset(b.presetId || settings.activePresetId);
-        const persona = store.findPersona(chat.personaId || settings.activePersonaId);
+        const persona = chatPersona(chat, settings);
         const group = chat.groupId ? (store.getGroups().find(g => g.id === chat.groupId) || null) : null;
         const memberCards = group
           ? group.memberIds.map(id => store.getCards().find(c => c.id === id)).filter(Boolean)
@@ -1077,6 +1105,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
         const currentVars = getEffectiveChatVariables(chat, speakerCard);
         const assembled = group
           ? assembleGroupPrompt({
+              language: settings.language,
               group,
               speakerCard,
               memberCards,
@@ -1090,6 +1119,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
               shortMode: b.short === true
             })
           : assemblePrompt({
+              language: settings.language,
               card: speakerCard,
               chat,
               preset,
@@ -1113,10 +1143,11 @@ export function createTavern(dataRoot, bridge, options = {}) {
         const card = store.findCard(chat.cardId);
         const group = chat.groupId ? (store.getGroups().find(g => g.id === chat.groupId) || null) : null;
         const settings = store.getSettingsRaw();
-        const persona = store.findPersona(chat.personaId || settings.activePersonaId);
+        const persona = chatPersona(chat, settings);
         const sumPrompt = buildSummaryPrompt({
+          language: settings.language,
           cardName: card.name,
-          userName: persona?.name || chat.user || '旅人',
+          userName: persona?.name || chat.user || tr('旅人'),
           existingSummary: chat.memorySummary?.text || '',
           messages: chat.messages,
           isGroup: Boolean(group),
@@ -1152,8 +1183,8 @@ export function createTavern(dataRoot, bridge, options = {}) {
           const lastMsg = freshChat.messages[freshChat.messages.length - 1];
           const lastText = lastMsg ? getActiveSwipe(lastMsg).text : '';
           const defaultTitle = group
-            ? `${group.name} · 第${freshChat.messages.length}楼`
-            : `${card.name} · 第${freshChat.messages.length}楼`;
+            ? tr("{0} · 第{1}楼", group.name, freshChat.messages.length)
+            : tr("{0} · 第{1}楼", card.name, freshChat.messages.length);
           saveSlot = store.upsertSave({
             title: typeof b.title === 'string' && b.title.trim() ? b.title.trim() : defaultTitle,
             cardId: card.id,
@@ -1195,7 +1226,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
         const lastText = lastMsg ? getActiveSwipe(lastMsg).text : '';
         const saveSlot = store.upsertSave({
           id: b.id && b.overwrite ? b.id : undefined,
-          title: b.title || `${group?.name || card.name} · 第${chat.messages.length}楼`,
+          title: b.title || tr("{0} · 第{1}楼", group?.name || card.name, chat.messages.length),
           cardId: card.id,
           cardName: card.name,
           groupId: group?.id || null,
@@ -1251,12 +1282,12 @@ export function createTavern(dataRoot, bridge, options = {}) {
         const persona = store.findPersona(slot.personaId || settings.activePersonaId);
         const now = Date.now();
         const recap = [
-          `【📂 已载入进度存档：${slot.title}（继承自原第 ${slot.floorCount} 楼）】`,
+          tr("【📂 已载入进度存档：{0}（继承自原第 {1} 楼）】", slot.title, slot.floorCount),
           '',
-          slot.summary || '（无文字摘要）',
+          slot.summary || tr("（无文字摘要）"),
           '',
           '---',
-          '已为你开启一段轻量干净的新对话，完整继承当时的前情摘要与数值状态。可以直接继续输入你的下一步行动。'
+          tr("已为你开启一段轻量干净的新对话，完整继承当时的前情摘要与数值状态。可以直接继续输入你的下一步行动。")
         ].join('\n');
 
         const restoredVars = slot.variables ? structuredClone(slot.variables) : (card.initVars ? structuredClone(card.initVars) : null);
@@ -1264,10 +1295,10 @@ export function createTavern(dataRoot, bridge, options = {}) {
           id: randomUUID(),
           cardId: card.id,
           groupId: group?.id || null,
-          title: `${slot.title} · 续`,
+          title: tr("{0} · 续", slot.title),
           parentId: slot.sourceChatId || null,
           personaId: persona.id,
-          user: slot.user || persona.name || '旅人',
+          user: slot.user || persona.name || tr('旅人'),
           openingIndex: 0,
           baseVariables: restoredVars,
           authorNote: slot.authorNote ? structuredClone(slot.authorNote) : { text: '', depth: 4, enabled: true },
@@ -1314,7 +1345,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
           id: randomUUID(),
           cardId: fallbackCard.id,
           groupId: imported.groupId && store.getGroups().some(g => g.id === imported.groupId) ? imported.groupId : null,
-          title: (imported.title || `${fallbackCard.name} · 备份还原`).slice(0, 48),
+          title: (imported.title || tr("{0} · 备份还原", fallbackCard.name)).slice(0, 48),
           parentId: null,
           personaId: imported.personaId && store.getPersonas().some(p => p.id === imported.personaId)
             ? imported.personaId
@@ -1494,7 +1525,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
         job.updatedAt = Date.now();
 
         if (polled.status === 'Fail') {
-          job.error = polled.error || 'MiniMax 视频生成未能完成';
+          job.error = serviceError(store.getSettingsRaw().language, polled.error || 'MiniMax 视频生成未能完成');
           return { job: { ...job, _downloading: undefined } };
         }
 
@@ -1539,7 +1570,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
             };
           } catch (err) {
             job.status = 'Fail';
-            job.error = err.message || '下载生成的视频失败';
+            job.error = serviceError(store.getSettingsRaw().language, err.message || '下载生成的视频失败');
             throw err;
           } finally {
             job._downloading = false;
@@ -1622,7 +1653,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
             ? b.apiKey.trim()
             : (saved?.apiKey || '')
         };
-        return await testCustomApiProfile(testProfile);
+        return await testCustomApiProfile(testProfile, settings.language);
       }
 
       default:
@@ -1829,14 +1860,14 @@ export function createTavern(dataRoot, bridge, options = {}) {
       };
     }
 
-    const headerTitle = chat.title || group?.name || card?.name || '故事记录';
+    const headerTitle = chat.title || group?.name || card?.name || tr("故事记录");
     const lines = [format === 'md' ? `# ${headerTitle}` : headerTitle, ''];
     if (chat.memorySummary?.text?.trim()) {
-      lines.push(format === 'md' ? `> **前情记忆**：${chat.memorySummary.text.trim()}` : `【前情记忆】\n${chat.memorySummary.text.trim()}`, '');
+      lines.push(format === 'md' ? tr("> **前情记忆**：{0}", chat.memorySummary.text.trim()) : tr("【前情记忆】\n{0}", chat.memorySummary.text.trim()), '');
     }
     chat.messages.forEach((m, idx) => {
       const sw = getActiveSwipe(m);
-      const who = m.role === 'user' ? (chat.user || '旅人') : (m.speakerName || card?.name || '角色');
+      const who = m.role === 'user' ? (chat.user || tr('旅人')) : (m.speakerName || card?.name || tr('角色'));
       const body = String(sw.text || '')
         .replace(/<UpdateVariable(?:variable)?>[\s\S]*?<\/UpdateVariable(?:variable)?>/gi, '')
         .replace(/<StatusPlaceHolderImpl\s*\/?>/gi, '')
@@ -1845,7 +1876,7 @@ export function createTavern(dataRoot, bridge, options = {}) {
       if (format === 'md') {
         lines.push(`### #${idx + 1} ${who}`, '', body, '');
       } else {
-        lines.push(`[#${idx + 1}] ${who}：\n${body}\n`);
+        lines.push(tr("[#{0}] {1}：\n{2}\n", idx + 1, who, body));
       }
     });
 

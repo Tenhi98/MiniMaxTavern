@@ -284,7 +284,7 @@ export async function completeWithCustomApi({
 /**
  * Lightweight connection test for a Custom API profile.
  */
-export async function testCustomApiProfile(profile) {
+export async function testCustomApiProfile(profile, language) {
   const url = buildCompletionsUrl(profile.baseUrl);
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
@@ -295,7 +295,7 @@ export async function testCustomApiProfile(profile) {
       headers: buildHeaders(profile.apiKey),
       body: JSON.stringify({
         model: profile.model,
-        messages: [{ role: 'user', content: '请只回复“连通成功”四个字。' }],
+        messages: [{ role: 'user', content: language === 'en' ? 'Reply only with “Connected”.' : '请只回复“连通成功”四个字。' }],
         max_tokens: 64,
         stream: false
       }),

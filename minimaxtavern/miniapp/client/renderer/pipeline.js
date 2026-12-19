@@ -1,3 +1,4 @@
+import { tr } from '../i18n.js';
 /**
  * renderer/pipeline.js
  * 消息渲染扩展管道：
@@ -36,8 +37,8 @@ export function queueSandboxHtml(html, context = {}) {
   pendingSandboxSpecs.set(frameId, {
     html: String(html || ''),
     floorIndex: Number.isInteger(context.floorIndex) ? context.floorIndex : 0,
-    charName: context.charName || '角色',
-    userName: context.userName || '旅人',
+    charName: context.charName || tr("角色"),
+    userName: context.userName || tr("旅人"),
     rawMessageText: context.rawMessageText || '',
     variables: context.variables || null
   });
@@ -78,8 +79,8 @@ export function renderMessageHtml(rawText, context = {}) {
     return renderSafeMarkdown(stripRawRichMarkup(text));
   }
 
-  const charName = context.card?.name || '角色';
-  const userName = context.chat?.user || '旅人';
+  const charName = context.card?.name || tr("角色");
+  const userName = context.chat?.user || tr("旅人");
   const role = context.msg?.role || 'assistant';
   const depth = Number.isInteger(context.depth) ? context.depth : 0;
   const rules = [
@@ -106,7 +107,7 @@ export function renderMessageHtml(rawText, context = {}) {
         const tokenRe = new RegExp(`(?:<p>)?\\x00SANDBOX_OFF_${i}\\x00(?:</p>)?`, 'g');
         html = html.replace(
           tokenRe,
-          '<div class="mt-sandbox-off">📦 已暂停显示卡片互动界面，可在「📊 状态/规则」面板开启。</div>'
+          `<div class="mt-sandbox-off">${tr("📦 已暂停显示卡片互动界面，可在「📊 状态/规则」面板开启。")}</div>`
         );
       } else if (block.kind === 'sandbox') {
         const frameId = `mt-frame-${++frameSeq}`;
@@ -123,8 +124,8 @@ export function renderMessageHtml(rawText, context = {}) {
           tokenRe,
           `<div class="mt-sandbox-wrap">
             <div class="mt-sandbox-bar">
-              <span>✦ 卡片互动界面（安全隔离沙箱）</span>
-              <button type="button" class="btn-xs btn-outline" data-action="toggle-sandbox-collapse">收起 ▲</button>
+              <span>${tr("✦ 卡片互动界面（安全隔离沙箱）")}</span>
+              <button type="button" class="btn-xs btn-outline" data-action="toggle-sandbox-collapse">${tr("收起 ▲")}</button>
             </div>
             <div class="mt-sandbox-host" data-frame-id="${escapeHtml(frameId)}"></div>
           </div>`
@@ -141,7 +142,7 @@ export function renderMessageHtml(rawText, context = {}) {
  */
 export function renderThinkingHtml(thinkText, { open = false, streaming = false } = {}) {
   if (!thinkText || !thinkText.trim()) return '';
-  const label = streaming ? '正在思考中…' : `思考过程（${thinkText.length} 字）`;
+  const label = streaming ? tr("正在思考中…") : tr("思考过程（{0} 字）", thinkText.length);
   return `
     <details class="think-box" ${open || streaming ? 'open' : ''}>
       <summary>✦ ${escapeHtml(label)}</summary>

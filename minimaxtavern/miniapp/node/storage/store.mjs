@@ -13,6 +13,7 @@
  * - chats/index.json      对话索引列表
  * - chats/<chatId>.json   单局对话详情（含 Swipe、分支与世界书偏好）
  */
+import { forLanguage } from '../locales/index.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -96,6 +97,7 @@ export function createDefaultPresets() {
 
 export function createDefaultSettings(defaultPersonaId = 'persona-default') {
   return {
+    language: 'zh-CN',
     layout: 'modern-3pane',     // 'modern-3pane' (样式A) | 'starlight-2pane' (样式B) | 'classic-st' (样式C)
     backdrop: 'snow-inn',       // 'snow-inn' | 'xianxia' | 'amber-hearth' | 'minimal-dark'
     activeProvider: 'account-bridge', // 'account-bridge' | 'custom-api'
@@ -534,6 +536,7 @@ export function createStore(dataRoot) {
         media: mergedMedia
       }
     : defaultSettings;
+  if (settings.language !== 'en') settings.language = 'zh-CN';
   if (!loadedSettings) {
     saveSettings();
   }
@@ -617,6 +620,33 @@ export function createStore(dataRoot) {
     saveSettings();
   }
 
+  // Translate only pristine fields of known built-ins. Stored text stays in its
+  // original language even when a user changes only a numerical setting.
+  const defaults = [...createDefaultPresets(), ...createDefaultSettings().apiProfiles, { id: 'persona-default', name: '旅人' }];
+  const fields = ['name', 'description', 'systemPrompt', 'postHistoryInstructions'];
+
+  function localize(item) {
+    if (!item || settings.language !== 'en') return item;
+    const original = defaults.find(d => d.id === item.id);
+    if (!original) return item;
+    const tr = forLanguage(settings.language);
+    const view = { ...item };
+    for (const key of fields) {
+      if (original[key] && item[key] === original[key]) view[key] = tr(original[key]);
+    }
+    return view;
+  }
+
+  function preserveDefaults(raw, existing) {
+    const view = localize(existing);
+    if (view === existing) return raw;
+    const next = { ...raw };
+    for (const key of fields) {
+      if (raw[key] === view[key] && view[key] !== existing[key]) next[key] = existing[key];
+    }
+    return next;
+  }
+
   function getPublicSettings() {
     const m = settings.media || createDefaultSettings().media;
     return {
@@ -638,7 +668,7 @@ export function createStore(dataRoot) {
       },
       apiProfiles: (settings.apiProfiles || []).map(p => ({
         id: p.id,
-        name: p.name,
+        name: localize(p).name,
         baseUrl: p.baseUrl,
         model: p.model,
         stream: p.stream !== false,
@@ -721,10 +751,11 @@ export function createStore(dataRoot) {
       saveCards();
     },
 
-    getPresets: () => presets,
-    findPreset: id => presets.find(p => p.id === id) || presets[0],
+    getPresets: () => presets.map(localize),
+    findPreset: id => localize(presets.find(p => p.id === id) || presets[0]),
     upsertPreset(raw) {
       const existing = raw.id ? presets.find(p => p.id === raw.id) : null;
+      raw = preserveDefaults(raw, existing);
       const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 80) : '';
       if (!name) throw new Error('请输入预设名称');
       const order = Array.isArray(raw.promptOrder) && raw.promptOrder.length
@@ -752,7 +783,7 @@ export function createStore(dataRoot) {
         presets.push(preset);
       }
       savePresets();
-      return preset;
+      return localize(preset);
     },
     deletePreset(id) {
       if (presets.length <= 1) throw new Error('至少需要保留一个提示词预设');
@@ -766,10 +797,11 @@ export function createStore(dataRoot) {
       savePresets();
     },
 
-    getPersonas: () => personas,
-    findPersona: id => personas.find(p => p.id === id) || personas[0],
+    getPersonas: () => personas.map(localize),
+    findPersona: id => localize(personas.find(p => p.id === id) || personas[0]),
     upsertPersona(raw) {
       const existing = raw.id ? personas.find(p => p.id === raw.id) : null;
+      raw = preserveDefaults(raw, existing);
       const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 40) : '';
       if (!name) throw new Error('请输入玩家人设称呼（1-40字）');
       const now = Date.now();
@@ -786,7 +818,7 @@ export function createStore(dataRoot) {
         personas.push(persona);
       }
       savePersonas();
-      return persona;
+      return localize(persona);
     },
     deletePersona(id) {
       if (personas.length <= 1) throw new Error('至少保留一个玩家人设');
@@ -804,6 +836,9 @@ export function createStore(dataRoot) {
     getPublicSettings,
     updateSettings(patch) {
       if (!patch || typeof patch !== 'object') return getPublicSettings();
+      if (patch.language === 'en' || patch.language === 'zh-CN') {
+        settings.language = patch.language;
+      }
       if (['modern-3pane', 'starlight-2pane', 'classic-st'].includes(patch.layout)) {
         settings.layout = patch.layout;
       }
@@ -910,6 +945,7 @@ export function createStore(dataRoot) {
 
     upsertApiProfile(raw) {
       const existing = raw.id ? settings.apiProfiles.find(p => p.id === raw.id) : null;
+      raw = preserveDefaults(raw, existing);
       const name = typeof raw.name === 'string' ? raw.name.trim().slice(0, 60) : '';
       const baseUrl = typeof raw.baseUrl === 'string' ? raw.baseUrl.trim().replace(/\/+$/, '') : '';
       const model = typeof raw.model === 'string' ? raw.model.trim().slice(0, 120) : '';

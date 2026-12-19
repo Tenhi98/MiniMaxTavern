@@ -1,3 +1,4 @@
+import { tr, setLocale, getLocale, loreReason } from './i18n.js';
 import { saveCardAs, cardFileStem } from './card-save.js';
 /**
  * app.js
@@ -53,8 +54,8 @@ const ui = {
   worldPreview: null,   // live worldbook preview for active chat
 
   // Layout chrome states
-  leftOpen: true,
-  rightOpen: true,      // Style A right workbench drawer
+  leftOpen: !window.matchMedia('(max-width: 720px)').matches,
+  rightOpen: !window.matchMedia('(max-width: 980px)').matches,      // Style A right workbench drawer
   rightTab: 'world',    // 'world' | 'preset' | 'card' | 'provider'
   classicDrawer: null,  // Style C top drawer: null | 'provider' | 'preset' | 'world' | 'card' | 'stories'
 
@@ -121,10 +122,9 @@ function formatTime(ts) {
   if (!ts) return '';
   const d = new Date(ts);
   const now = new Date();
-  if (d.toDateString() === now.toDateString()) {
-    return d.toTimeString().slice(0, 5);
-  }
-  return `${d.getMonth() + 1}/${d.getDate()}`;
+  return d.toDateString() === now.toDateString()
+    ? d.toLocaleTimeString(getLocale(), { hour: '2-digit', minute: '2-digit', hourCycle: 'h23' })
+    : d.toLocaleDateString(getLocale(), { month: 'numeric', day: 'numeric' });
 }
 
 function applyThemeAttrs() {
@@ -145,13 +145,66 @@ function getEffectiveBridgeModel() {
   return chosen !== 'follow-session' ? chosen : sessionModel;
 }
 
+function openingTitle(opening) {
+  if (opening.title === '默认开场') return tr('默认开场');
+  const match = /^开场 (\d+) · (.*)$/.exec(opening.title);
+  return match ? tr('开场 {0} · {1}', match[1], match[2]) : opening.title;
+}
+
+function applyLanguage(language) {
+  setLocale(language);
+  document.documentElement.lang = getLocale();
+  document.title = tr('MiniMaxTavern · 原生酒馆');
+  $('#drop-overlay strong').textContent = tr('松开即可导入角色卡');
+  $('#drop-overlay .drop-box > span').textContent = tr('支持标准 CCv2 / CCv3 PNG 与 JSON（16 MB 以内）');
+}
+
+function renderLanguageButton() {
+  const english = getLocale() === 'en';
+  return `<button class="btn-xs btn-outline language-btn" data-action="switch-language"
+    data-value="${english ? 'zh-CN' : 'en'}" title="${tr('切换语言')}" ${ui.generating || ui.summaryBusy ? 'disabled' : ''}>
+    <span lang="${english ? 'zh-CN' : 'en'}">${english ? '简体中文' : 'English'}</span>
+  </button>`;
+}
+
+async function switchLanguage(button) {
+  button.disabled = true;
+  try {
+    const state = await post('settings/update', { language: button.dataset.value });
+    // Keep unsaved workbench fields and message edits, including blanked-out values.
+    const edits = [...document.querySelectorAll('#app input[id], #app textarea[id], #app select[id]')]
+      .filter(el => el.type !== 'file' && (el.tagName === 'SELECT'
+        ? el.selectedIndex !== Math.max(0, [...el.options].findIndex(o => o.defaultSelected))
+        : el.type === 'checkbox' ? el.checked !== el.defaultChecked : el.value !== el.defaultValue))
+      .map(el => ({ id: el.id, value: el.value, checked: el.checked }));
+    const variables = [...document.querySelectorAll('.var-input')].map(el => el.value);
+    const scroll = $('#chat-scroll')?.scrollTop;
+    ui.state = state;
+    $('#toast').hidden = true;
+    render();
+    for (const { id, value, checked } of edits) {
+      const field = document.getElementById(id);
+      if (!field) continue;
+      if (field.type === 'checkbox') field.checked = checked;
+      else field.value = value;
+    }
+    document.querySelectorAll('.var-input').forEach((el, i) => {
+      if (variables[i] != null) el.value = variables[i];
+    });
+    if (scroll != null && $('#chat-scroll')) $('#chat-scroll').scrollTop = scroll;
+    $('[data-action="switch-language"]')?.focus();
+  } finally {
+    button.disabled = false;
+  }
+}
+
 function renderQuickModelSelectHtml() {
   const settings = ui.state?.settings || {};
   if (settings.activeProvider === 'custom-api') {
     const profiles = settings.apiProfiles || [];
     if (!profiles.length) return '';
     return `
-      <select class="quick-model-select" data-change="select-api-profile" aria-label="切换 API 配置" title="快速切换自定义 API 模型">
+      <select class="quick-model-select" data-change="select-api-profile" aria-label="${tr("切换 API 配置")}" title="${tr("快速切换自定义 API 模型")}">
         ${profiles.map(p => `<option value="${escapeHtml(p.id)}" ${p.id === settings.activeApiProfileId ? 'selected' : ''}>${escapeHtml(p.model)} · ${escapeHtml(p.name)}</option>`).join('')}
       </select>
     `;
@@ -161,10 +214,10 @@ function renderQuickModelSelectHtml() {
   const bridgeModel = settings.bridgeModel || 'follow-session';
   const sessionModel = ui.status?.bridge?.sessionModel || ui.status?.bridge?.model || '';
   const sessionLabel = getHostModelLabel(sessionModel);
-  const followText = sessionLabel ? `跟随主窗口 (${sessionLabel})` : '跟随主窗口 (未连接)';
+  const followText = sessionLabel ? tr("跟随主窗口 ({0})", sessionLabel) : tr("跟随主窗口 (未连接)");
 
   return `
-    <select class="quick-model-select js-quick-model" data-change="set-bridge-model" aria-label="快速切换模型" title="快速切换账号通道模型（支持 M4 / DeepSeek / M3.1）">
+    <select class="quick-model-select js-quick-model" data-change="set-bridge-model" aria-label="${tr("快速切换模型")}" title="${tr("快速切换账号通道模型（支持 M4 / DeepSeek / M3.1）")}">
       <option value="follow-session" ${bridgeModel === 'follow-session' ? 'selected' : ''}>${escapeHtml(followText)}</option>
       ${hostModels.map(m => `<option value="${escapeHtml(m.id)}" ${bridgeModel === m.id ? 'selected' : ''}>${escapeHtml(m.label || m.modelId)}</option>`).join('')}
     </select>
@@ -180,15 +233,15 @@ function getConnectionSummary() {
       return {
         ready: true,
         cls: 'api-mode',
-        text: `${prof.model} · 自定义 API${prof.stream !== false ? ' (流式)' : ''}`,
+        text: tr("{0} · 自定义 API{1}", prof.model, prof.stream !== false ? tr(" (流式)") : ''),
         banner: ''
       };
     }
     return {
       ready: false,
       cls: 'error',
-      text: '自定义 API 未配置',
-      banner: '请在右侧/顶部「通道」面板填写 API 地址、Key 与模型名。'
+      text: tr("自定义 API 未配置"),
+      banner: tr("请在右侧/顶部「通道」面板填写 API 地址、Key 与模型名。")
     };
   }
 
@@ -200,14 +253,14 @@ function getConnectionSummary() {
     const bridgeModelSetting = settings.bridgeModel || 'follow-session';
     let banner = '';
     if (b.legacyBridgeWarning) {
-      banner = '⚠️ 当前连接的是旧版桥接扩展 v1（最大输出锁在 1024），请运行部署脚本并重启 MiniMax Code。';
+      banner = tr("⚠️ 当前连接的是旧版桥接扩展 v1（最大输出锁在 1024），请运行部署脚本并重启 MiniMax Code。");
     } else if (b.legacyModelSwitchWarning && bridgeModelSetting !== 'follow-session' && bridgeModelSetting !== sessionModel) {
-      banner = '⚠️ 已选择跨模型切换，请重启 MiniMax Code 加载新版连接桥 v3 后生效（或临时切回「跟随主窗口」）。';
+      banner = tr("⚠️ 已选择跨模型切换，请重启 MiniMax Code 加载新版连接桥 v3 后生效（或临时切回「跟随主窗口」）。");
     }
     return {
       ready: true,
       cls: 'online',
-      text: `${label} · 账号额度`,
+      text: tr("{0} · 账号额度", label),
       banner
     };
   }
@@ -215,23 +268,24 @@ function getConnectionSummary() {
     return {
       ready: false,
       cls: 'error',
-      text: '账号连接桥异常',
+      text: tr("账号连接桥异常"),
       banner: b.failReason
-        ? `账号连接桥异常：${b.failReason}。也可临时切换到「自定义 API」通道。`
-        : '127.0.0.1:18654 端口被占用，请关闭重复的酒馆进程后重开，或临时切换到「自定义 API」通道。'
+        ? tr("账号连接桥异常：{0}。也可临时切换到「自定义 API」通道。", b.failReason)
+        : tr("127.0.0.1:18654 端口被占用，请关闭重复的酒馆进程后重开，或临时切换到「自定义 API」通道。")
     };
   }
   return {
     ready: false,
     cls: '',
-    text: '等待 MiniMax Code 会话',
-    banner: '请在 MiniMax Code 主窗口点开任意已有会话（无需发消息），几秒内会自动连接；连上后即可直接切换 M4 / DeepSeek / M3.1 等模型，或切换到「自定义 API」通道。'
+    text: tr("等待 MiniMax Code 会话"),
+    banner: tr("请在 MiniMax Code 主窗口点开任意已有会话（无需发消息），几秒内会自动连接；连上后即可直接切换 M4 / DeepSeek / M3.1 等模型，或切换到「自定义 API」通道。")
   };
 }
 
 function updateLiveStatusDom() {
   const conn = getConnectionSummary();
   document.querySelectorAll('.js-status-pill').forEach(el => {
+    el.title = conn.text;
     el.className = `status-pill js-status-pill ${conn.cls}`;
     el.innerHTML = `<span class="dot"></span><span>${escapeHtml(conn.text)}</span>`;
   });
@@ -248,15 +302,15 @@ function updateLiveStatusDom() {
   document.querySelectorAll('select[data-change="set-bridge-model"] option[value="follow-session"]').forEach(opt => {
     const inQuickTopbar = opt.closest('.js-quick-model');
     const nextText = inQuickTopbar
-      ? (sessionLabel ? `跟随主窗口 (${sessionLabel})` : '跟随主窗口 (未连接)')
-      : `跟随主窗口会话（${sessionLabel ? `当前：${sessionLabel}` : '未连接'}）`;
+      ? (sessionLabel ? tr("跟随主窗口 ({0})", sessionLabel) : tr("跟随主窗口 (未连接)"))
+      : tr("跟随主窗口会话（{0}）", sessionLabel ? tr("当前：{0}", sessionLabel) : tr("未连接"));
     if (opt.textContent !== nextText) {
       opt.textContent = nextText;
     }
   });
   const sendBtn = $('#send-btn');
   if (sendBtn && !ui.generating) {
-    sendBtn.disabled = !conn.ready;
+    sendBtn.disabled = !conn.ready && !parseSaveCommand($('#composer-input')?.value);
   }
 }
 
@@ -268,20 +322,20 @@ async function pollStatus() {
 }
 
 function formatWaitText() {
-  if (ui.aborting) return '正在停止生成…';
+  if (ui.aborting) return tr("正在停止生成…");
   const sec = ui.genStartedAt ? Math.max(0, Math.floor((Date.now() - ui.genStartedAt) / 1000)) : 0;
   const speakerCard = ui.chat && ui.groupNextSpeakerId
     ? getCard(ui.groupNextSpeakerId)
     : (ui.chat ? getCard(ui.chat.cardId) : null);
-  const charName = speakerCard?.name || '角色';
+  const charName = speakerCard?.name || tr("角色");
   if (ui.state?.settings?.activeProvider === 'custom-api') {
-    return `${charName} 正在思考与回应（已等待 ${sec}s）…`;
+    return tr("{0} 正在思考与回应（已等待 {1}s）…", charName, sec);
   }
   const modelLabel = getHostModelLabel(ui.genStageModel) || 'MiniMax Code';
   if (ui.genStage === 'inferring') {
-    return `已派发给 ${modelLabel}，推理中（已等待 ${sec}s · 非流式完成后整段呈现）`;
+    return tr("已派发给 {0}，推理中（已等待 {1}s · 非流式完成后整段呈现）", modelLabel, sec);
   }
-  return `正在派发给 ${modelLabel}（已等待 ${sec}s）…`;
+  return tr("正在派发给 {0}（已等待 {1}s）…", modelLabel, sec);
 }
 
 function stopGenTimer() {
@@ -304,7 +358,7 @@ function startGenTimer() {
 function patchWorldDom() {
   const btn = $('#composer-world-btn');
   if (btn && ui.chat) {
-    btn.textContent = `📖 世界书${ui.chat.world?.budget === 0 ? ' (关)' : (ui.worldPreview ? ` (${ui.worldPreview.used?.length || 0})` : '')}`;
+    btn.textContent = tr("📖 世界书{0}", ui.chat.world?.budget === 0 ? tr(" (关)") : (ui.worldPreview ? ` (${ui.worldPreview.used?.length || 0})` : ''));
   }
   const layout = ui.state?.settings?.layout || 'modern-3pane';
   if (layout === 'modern-3pane' && ui.rightOpen && ui.rightTab === 'world') {
@@ -341,7 +395,7 @@ function scheduleWorldPreview({ toastOnDone = false } = {}) {
       if (seq !== ui.worldPreviewSeq || ui.chat?.id !== chatId) return;
       ui.worldPreview = res;
       patchWorldDom();
-      if (toastOnDone) showToast('已刷新世界书命中预览');
+      if (toastOnDone) showToast(tr("已刷新世界书命中预览"));
     })
     .catch(() => {
       if (seq === ui.worldPreviewSeq && ui.chat?.id === chatId) {
@@ -355,7 +409,7 @@ function scheduleWorldPreview({ toastOnDone = false } = {}) {
 function renderStoryListHtml() {
   const allChats = ui.state.chats || [];
   if (!allChats.length) {
-    return '<div style="padding:12px 6px;"><small>还没有开始故事。<br/>点击上方导入角色卡，或体验内置示例角色。</small></div>';
+    return `<div style="padding:12px 6px;"><small>${tr("还没有开始故事。")}<br/>${tr("点击上方导入角色卡，或体验内置示例角色。")}</small></div>`;
   }
   const q = String(ui.storySearch || '').trim().toLowerCase();
   const chats = q
@@ -367,12 +421,12 @@ function renderStoryListHtml() {
     : allChats;
 
   if (!chats.length) {
-    return '<div style="padding:12px 6px;"><small>没有匹配「' + escapeHtml(ui.storySearch) + '」的故事。</small></div>';
+    return `<div style="padding:12px 6px;"><small>${tr("没有匹配「{0}」的故事。", escapeHtml(ui.storySearch))}</small></div>`;
   }
 
   return chats.map(c => {
     const card = getCard(c.cardId);
-    const baseTitle = c.title ? `${c.parentId ? '↳ ' : ''}${c.title}` : (card?.name || '已删除角色');
+    const baseTitle = c.title ? `${c.parentId ? '↳ ' : ''}${c.title}` : (card?.name || tr("已删除角色"));
     const title = c.groupId ? `👥 ${baseTitle}` : baseTitle;
     const selected = ui.view === 'chat' && ui.chat?.id === c.id;
     return `
@@ -380,7 +434,7 @@ function renderStoryListHtml() {
         ${renderAvatarHtml(card, 'sm')}
         <div class="story-item-text">
           <strong>${escapeHtml(title)}</strong>
-          <small>${escapeHtml(c.excerpt || '新故事')}</small>
+          <small>${escapeHtml(c.excerpt || tr("新故事"))}</small>
         </div>
         <time>${formatTime(c.updatedAt)}</time>
       </button>
@@ -400,29 +454,29 @@ function renderLobbyHtml() {
       <div class="lobby">
         ${mig?.ok ? `
           <div class="banner ok" style="border-radius:12px;">
-            <span>✓ 已自动备份并无损迁移你的历史存档：${mig.migratedCards} 张角色卡、${mig.migratedChats} 段故事。</span>
+            <span>${tr("✓ 已自动备份并无损迁移你的历史存档：{0} 张角色卡、{1} 段故事。", mig.migratedCards, mig.migratedChats)}</span>
           </div>
         ` : ''}
 
         <div class="hero-card">
-          <div class="hero-eyebrow">✦ MINIMAX TAVERN · 原生类 ST 酒馆</div>
-          <h1>今夜，想开启哪一段故事？</h1>
-          <p>彻底独立运行在 MiniMax Code 内，支持 V2/V3 角色卡创作与导入导出、多角色群聊、长篇摘要与 <code>/存档</code> 轻装续写、TTS 语音配图及安全沙盒挂件。</p>
+          <div class="hero-eyebrow">${tr("✦ MINIMAX TAVERN · 原生类 ST 酒馆")}</div>
+          <h1>${tr("今夜，想开启哪一段故事？")}</h1>
+          <p>${tr("彻底独立运行在 MiniMax Code 内，支持 V2/V3 角色卡创作与导入导出、多角色群聊、长篇摘要与")} <code>${tr("/存档")}</code> ${tr("轻装续写、TTS 语音配图及安全沙盒挂件。")}</p>
           <div class="hero-actions">
-            <button class="btn-primary" data-action="import-card">＋ 导入 PNG / JSON 角色卡</button>
-            <button class="btn-soft" data-action="open-card-editor">✎ 手写新建角色卡</button>
-            <button class="btn-soft" data-action="open-group-editor">👥 新建多角色群聊</button>
-            <button class="btn-outline" data-action="open-save-slots">📚 存档仓库 (${saves.length})</button>
-            <button class="btn-outline" data-action="open-worldbook-editor">📖 新建独立世界书</button>
-            <button class="btn-outline" data-action="import-chat-backup">📥 恢复故事备份</button>
+            <button class="btn-primary" data-action="import-card">${tr("＋ 导入 PNG / JSON 角色卡")}</button>
+            <button class="btn-soft" data-action="open-card-editor">${tr("✎ 手写新建角色卡")}</button>
+            <button class="btn-soft" data-action="open-group-editor">${tr("👥 新建多角色群聊")}</button>
+            <button class="btn-outline" data-action="open-save-slots">${tr("📚 存档仓库 ({0})", saves.length)}</button>
+            <button class="btn-outline" data-action="open-worldbook-editor">${tr("📖 新建独立世界书")}</button>
+            <button class="btn-outline" data-action="import-chat-backup">${tr("📥 恢复故事备份")}</button>
           </div>
         </div>
 
         ${groups.length ? `
           <section>
             <div class="section-head">
-              <h2>多角色群聊房间 (${groups.length})</h2>
-              <button class="btn-xs btn-soft" data-action="open-group-editor">+ 新建群聊</button>
+              <h2>${tr("多角色群聊房间 ({0})", groups.length)}</h2>
+              <button class="btn-xs btn-soft" data-action="open-group-editor">${tr("+ 新建群聊")}</button>
             </div>
             <div class="card-grid">
               ${groups.map(g => {
@@ -433,13 +487,13 @@ function renderLobbyHtml() {
                       ${renderAvatarHtml(members[0])}
                       <div class="char-tile-meta">
                         <strong>👥 ${escapeHtml(g.name)}</strong>
-                        <small>${members.length} 位角色 · ${g.turnMode === 'random' ? '随机轮流' : '顺序轮流'}</small>
+                        <small>${tr("{0} 位角色 · {1}", members.length, g.turnMode === 'random' ? tr("随机轮流") : tr("顺序轮流"))}</small>
                       </div>
                     </div>
-                    <div class="char-tile-desc">${escapeHtml(members.map(m => m.name).join('、') || g.description || '群聊房间')}</div>
+                    <div class="char-tile-desc">${escapeHtml(members.map(m => m.name).join(tr("、")) || g.description || tr("群聊房间"))}</div>
                     <div class="char-tile-actions">
-                      <button class="btn-xs btn-primary" data-action="group-new-chat" data-id="${escapeHtml(g.id)}">开始群聊</button>
-                      <button class="btn-xs btn-outline" data-action="open-group-editor" data-id="${escapeHtml(g.id)}">编辑房间</button>
+                      <button class="btn-xs btn-primary" data-action="group-new-chat" data-id="${escapeHtml(g.id)}">${tr("开始群聊")}</button>
+                      <button class="btn-xs btn-outline" data-action="open-group-editor" data-id="${escapeHtml(g.id)}">${tr("编辑房间")}</button>
                     </div>
                   </div>
                 `;
@@ -451,8 +505,8 @@ function renderLobbyHtml() {
         ${chats.length ? `
           <section>
             <div class="section-head">
-              <h2>继续最近的故事</h2>
-              <button class="btn-xs btn-outline" data-action="nav" data-value="cards">全部角色卡 (${cards.length}) →</button>
+              <h2>${tr("继续最近的故事")}</h2>
+              <button class="btn-xs btn-outline" data-action="nav" data-value="cards">${tr("全部角色卡 ({0}) →", cards.length)}</button>
             </div>
             <div class="card-grid">
               ${chats.slice(0, 6).map(c => {
@@ -462,14 +516,14 @@ function renderLobbyHtml() {
                     <div class="char-tile-head">
                       ${renderAvatarHtml(card)}
                       <div class="char-tile-meta">
-                        <strong>${escapeHtml(c.title || card?.name || '故事')}</strong>
-                        <small>${c.messageCount || 0} 层 · ${formatTime(c.updatedAt)}</small>
+                        <strong>${escapeHtml(c.title || card?.name || tr("故事"))}</strong>
+                        <small>${tr("{0} 层 · {1}", c.messageCount || 0, formatTime(c.updatedAt))}</small>
                       </div>
                     </div>
                     <div class="char-tile-desc">${escapeHtml(c.excerpt)}</div>
                     <div class="char-tile-actions">
-                      <button class="btn-xs btn-soft" data-action="open-chat" data-id="${escapeHtml(c.id)}">继续游玩</button>
-                      <button class="btn-xs btn-outline" data-action="delete-chat" data-id="${escapeHtml(c.id)}">删除存档</button>
+                      <button class="btn-xs btn-soft" data-action="open-chat" data-id="${escapeHtml(c.id)}">${tr("继续游玩")}</button>
+                      <button class="btn-xs btn-outline" data-action="delete-chat" data-id="${escapeHtml(c.id)}">${tr("删除存档")}</button>
                     </div>
                   </div>
                 `;
@@ -480,37 +534,37 @@ function renderLobbyHtml() {
 
         <section>
           <div class="section-head">
-            <h3>内置试玩角色（一键体验长短剧情与世界书触发）</h3>
+            <h3>${tr("内置试玩角色（一键体验长短剧情与世界书触发）")}</h3>
           </div>
           <div class="card-grid">
             <div class="char-tile">
               <div class="char-tile-head">
-                <span class="avatar">岚</span>
-                <div class="char-tile-meta"><strong>雪夜旅店 · 云岚</strong><small>经典古风客栈试玩卡</small></div>
+                <span class="avatar">${tr("岚")}</span>
+                <div class="char-tile-meta"><strong>${tr("雪夜旅店 · 云岚")}</strong><small>${tr("经典古风客栈试玩卡")}</small></div>
               </div>
-              <div class="char-tile-desc">初雪之夜的山间旅店掌柜，用故事换一盏宿灯，适合快速验证对话与记忆。</div>
+              <div class="char-tile-desc">${tr("初雪之夜的山间旅店掌柜，用故事换一盏宿灯，适合快速验证对话与记忆。")}</div>
               <div class="char-tile-actions">
-                <button class="btn-xs btn-soft" data-action="load-demo" data-value="yunlan">立即开聊</button>
+                <button class="btn-xs btn-soft" data-action="load-demo" data-value="yunlan">${tr("立即开聊")}</button>
               </div>
             </div>
             <div class="char-tile">
               <div class="char-tile-head">
-                <span class="avatar">灯</span>
-                <div class="char-tile-meta"><strong>雾港灯塔 · 守夜人</strong><small>内置世界书触发验证卡</small></div>
+                <span class="avatar">${tr("灯")}</span>
+                <div class="char-tile-meta"><strong>${tr("雾港灯塔 · 守夜人")}</strong><small>${tr("内置世界书触发验证卡")}</small></div>
               </div>
-              <div class="char-tile-desc">附带关键词触发世界书，用来验证世界书命中注入与回执显示。</div>
+              <div class="char-tile-desc">${tr("附带关键词触发世界书，用来验证世界书命中注入与回执显示。")}</div>
               <div class="char-tile-actions">
-                <button class="btn-xs btn-soft" data-action="load-demo" data-value="dengta">立即开聊</button>
+                <button class="btn-xs btn-soft" data-action="load-demo" data-value="dengta">${tr("立即开聊")}</button>
               </div>
             </div>
             <div class="char-tile">
               <div class="char-tile-head">
-                <span class="avatar">星</span>
-                <div class="char-tile-meta"><strong>星灯 · PNG 示例卡</strong><small>标准 PNG 立绘与元数据卡</small></div>
+                <span class="avatar">${tr("星")}</span>
+                <div class="char-tile-meta"><strong>${tr("星灯 · PNG 示例卡")}</strong><small>${tr("标准 PNG 立绘与元数据卡")}</small></div>
               </div>
-              <div class="char-tile-desc">内置标准 PNG 角色卡样本，支持直接测试立绘读取、编辑与 PNG 导出。</div>
+              <div class="char-tile-desc">${tr("内置标准 PNG 角色卡样本，支持直接测试立绘读取、编辑与 PNG 导出。")}</div>
               <div class="char-tile-actions">
-                <button class="btn-xs btn-soft" data-action="load-demo" data-value="xingdeng">立即开聊</button>
+                <button class="btn-xs btn-soft" data-action="load-demo" data-value="xingdeng">${tr("立即开聊")}</button>
               </div>
             </div>
           </div>
@@ -523,7 +577,7 @@ function renderLobbyHtml() {
 function renderCardsGridHtml() {
   const allCards = ui.state.cards || [];
   if (!allCards.length) {
-    return '<div class="panel-card"><small>卡库还是空的，拖入一张角色卡 PNG/JSON 或点右上角手写新建吧。</small></div>';
+    return `<div class="panel-card"><small>${tr("卡库还是空的，拖入一张角色卡 PNG/JSON 或点右上角手写新建吧。")}</small></div>`;
   }
   const q = String(ui.cardSearch || '').trim().toLowerCase();
   const tag = String(ui.cardTag || '').trim();
@@ -536,7 +590,7 @@ function renderCardsGridHtml() {
     return true;
   });
   if (!cards.length) {
-    return '<div class="panel-card"><small>没有符合当前搜索条件或标签的角色卡。</small></div>';
+    return `<div class="panel-card"><small>${tr("没有符合当前搜索条件或标签的角色卡。")}</small></div>`;
   }
   return `
     <div class="card-grid">
@@ -546,19 +600,19 @@ function renderCardsGridHtml() {
             ${renderAvatarHtml(c, 'lg')}
             <div class="char-tile-meta">
               <strong>${escapeHtml(c.name)}</strong>
-              <small>${c.openingsCount || 1} 个开场 · ${c.embeddedEntryCount || 0} 条内置书</small>
+              <small>${tr("{0} 个开场 · {1} 条内置书", c.openingsCount || 1, c.embeddedEntryCount || 0)}</small>
             </div>
           </div>
-          <div class="char-tile-desc">${escapeHtml(c.summary || '暂无简介')}</div>
+          <div class="char-tile-desc">${escapeHtml(c.summary || tr("暂无简介"))}</div>
           ${Array.isArray(c.tags) && c.tags.length ? `
             <div class="tag-filter-row">
               ${c.tags.slice(0, 4).map(t => `<span class="badge">${escapeHtml(t)}</span>`).join('')}
             </div>
           ` : ''}
           <div class="char-tile-actions">
-            <button class="btn-xs btn-primary" data-action="new-chat" data-id="${escapeHtml(c.id)}">开始新故事</button>
-            <button class="btn-xs btn-outline" data-action="open-card-editor" data-id="${escapeHtml(c.id)}">编辑</button>
-            <button class="btn-xs btn-soft" data-action="card-export-save" data-id="${escapeHtml(c.id)}" title="将已保存的角色卡另存为 PNG、JSON 或 ZIP">另存为…</button>
+            <button class="btn-xs btn-primary" data-action="new-chat" data-id="${escapeHtml(c.id)}">${tr("开始新故事")}</button>
+            <button class="btn-xs btn-outline" data-action="open-card-editor" data-id="${escapeHtml(c.id)}">${tr("编辑")}</button>
+            <button class="btn-xs btn-soft" data-action="card-export-save" data-id="${escapeHtml(c.id)}" title="${tr("将已保存的角色卡另存为 PNG、JSON 或 ZIP")}">${tr("另存为…")}</button>
           </div>
         </div>
       `).join('')}
@@ -575,23 +629,23 @@ function renderCardsLibraryHtml() {
       <div class="lobby">
         <div class="section-head">
           <div>
-            <h2>角色卡库（${allCards.length}）</h2>
-            <small>支持拖拽任意 PNG / JSON 角色卡到窗口导入，也可随时手写创作、按标签筛选或组建群聊。</small>
+            <h2>${tr("角色卡库（{0}）", allCards.length)}</h2>
+            <small>${tr("支持拖拽任意 PNG / JSON 角色卡到窗口导入，也可随时手写创作、按标签筛选或组建群聊。")}</small>
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;">
-            <button class="btn-outline" data-action="import-card">＋ 导入角色卡</button>
-            <button class="btn-outline" data-action="card-export-all-save" title="将全部 PNG 角色卡另存为 ZIP">📦 导出全部角色卡</button>
-            <button class="btn-outline" data-action="import-chat-backup">📥 恢复故事备份</button>
-            <button class="btn-soft" data-action="open-group-editor">👥 新建群聊</button>
-            <button class="btn-primary" data-action="open-card-editor">✎ 手写新建</button>
+            <button class="btn-outline" data-action="import-card">${tr("＋ 导入角色卡")}</button>
+            <button class="btn-outline" data-action="card-export-all-save" title="${tr("将全部 PNG 角色卡另存为 ZIP")}">${tr("📦 导出全部角色卡")}</button>
+            <button class="btn-outline" data-action="import-chat-backup">${tr("📥 恢复故事备份")}</button>
+            <button class="btn-soft" data-action="open-group-editor">${tr("👥 新建群聊")}</button>
+            <button class="btn-primary" data-action="open-card-editor">${tr("✎ 手写新建")}</button>
           </div>
         </div>
 
         <div style="display:flex;flex-direction:column;gap:8px;">
-          <input type="search" id="card-search-input" value="${escapeHtml(ui.cardSearch)}" placeholder="搜索角色名称、简介或标签…" data-input="card-search" />
+          <input type="search" id="card-search-input" value="${escapeHtml(ui.cardSearch)}" placeholder="${tr("搜索角色名称、简介或标签…")}" data-input="card-search" />
           ${allTags.length ? `
             <div class="tag-filter-row">
-              <button class="btn-xs ${!ui.cardTag ? 'btn-soft' : 'btn-outline'}" data-action="filter-card-tag" data-value="">全部</button>
+              <button class="btn-xs ${!ui.cardTag ? 'btn-soft' : 'btn-outline'}" data-action="filter-card-tag" data-value="">${tr("全部")}</button>
               ${allTags.map(t => `
                 <button class="btn-xs ${ui.cardTag === t ? 'btn-soft' : 'btn-outline'}" data-action="filter-card-tag" data-value="${escapeHtml(t)}">${escapeHtml(t)}</button>
               `).join('')}
@@ -621,7 +675,7 @@ function renderChatStageHtml({ isClassic = false } = {}) {
   const card = getCard(chat.cardId);
   const group = chat.group || null;
   const groupMembers = chat.groupMembers || [];
-  const charName = group ? group.name : (card?.name || '角色');
+  const charName = group ? group.name : (card?.name || tr("角色"));
   const showThinking = ui.state.settings?.showThinking !== false;
   const conn = getConnectionSummary();
   const failure = ui.failures.get(chat.id);
@@ -643,29 +697,29 @@ function renderChatStageHtml({ isClassic = false } = {}) {
     const isEditing = ui.editingMsgId === msg.id;
 
     const speakerCard = !isMine && msg.speakerCardId ? (getCard(msg.speakerCardId) || card) : card;
-    const authorName = isMine ? (chat.user || persona?.name || '旅人') : (msg.speakerName || speakerCard?.name || card?.name || '角色');
+    const authorName = isMine ? (chat.user || persona?.name || tr("旅人")) : (msg.speakerName || speakerCard?.name || card?.name || tr("角色"));
     const avHtml = isMine
-      ? `<span class="avatar user-av">${escapeHtml([...authorName][0] || '我')}</span>`
+      ? `<span class="avatar user-av">${escapeHtml([...authorName][0] || tr("我"))}</span>`
       : renderAvatarHtml(speakerCard || card);
 
     const classicLeftArrow = isClassic && !isMine && isLast && swipeCount > 1 && !ui.generating
-      ? `<button class="classic-swipe-arrow" data-action="swipe" data-id="${escapeHtml(msg.id)}" data-delta="-1" title="上一条">‹</button>`
+      ? `<button class="classic-swipe-arrow" data-action="swipe" data-id="${escapeHtml(msg.id)}" data-delta="-1" title="${tr("上一条")}">‹</button>`
       : '';
     const classicRightArrow = isClassic && !isMine && isLast && !ui.generating
-      ? `<button class="classic-swipe-arrow" data-action="${swipeIdx + 1 < swipeCount ? 'swipe' : 'regenerate'}" data-id="${escapeHtml(msg.id)}" data-delta="1" title="${swipeIdx + 1 < swipeCount ? '下一条' : '重摇新版本'}">›</button>`
+      ? `<button class="classic-swipe-arrow" data-action="${swipeIdx + 1 < swipeCount ? 'swipe' : 'regenerate'}" data-id="${escapeHtml(msg.id)}" data-delta="1" title="${swipeIdx + 1 < swipeCount ? tr("下一条") : tr("重摇新版本")}">›</button>`
       : '';
 
     const loreHtml = swipe.lore?.length
       ? `<details class="lore-receipt">
-           <summary>命中世界书 · ${swipe.lore.length} 条</summary>
+           <summary>${tr("命中世界书 · {0} 条", swipe.lore.length)}</summary>
            <div class="lore-receipt-list">
-             ${swipe.lore.map(l => `<small>${escapeHtml(l.label)}（${escapeHtml(l.reason)} · ${l.chars} 字${l.partial ? ' · 节选' : ''}）</small>`).join('')}
+             ${swipe.lore.map(l => `<small>${tr("{0}（{1} · {2} 字{3}）", escapeHtml(l.label), escapeHtml(loreReason(l.reason)), l.chars, l.partial ? tr(" · 节选") : '')}</small>`).join('')}
            </div>
          </details>`
       : '';
 
     const usageHtml = swipe.usage
-      ? `<span>${escapeHtml(swipe.model?.includes('/') ? swipe.model.split('/')[1] : swipe.model)} · 输入 ${swipe.usage.inputTokens ?? 0} / 输出 ${swipe.usage.outputTokens ?? 0} tokens</span>`
+      ? `<span>${tr("{0} · 输入 {1} / 输出 {2} tokens", escapeHtml(swipe.model?.includes('/') ? swipe.model.split('/')[1] : swipe.model), swipe.usage.inputTokens ?? 0, swipe.usage.outputTokens ?? 0)}</span>`
       : (swipe.model ? `<span>${escapeHtml(swipe.model)}</span>` : '');
 
     const cardRegexScripts = chat.cardRegexScripts || [];
@@ -675,19 +729,19 @@ function renderChatStageHtml({ isClassic = false } = {}) {
     const msgDepth = chat.messages.length - 1 - idx;
 
     const varChangeHtml = !isMine && Array.isArray(swipe.varChanges) && swipe.varChanges.length
-      ? `<span class="tag" title="${escapeHtml(swipe.varChanges.join('\n'))}">✦ 数值变动 ${swipe.varChanges.length} 项</span>`
+      ? `<span class="tag" title="${escapeHtml(swipe.varChanges.join('\n'))}">${tr("✦ 数值变动 {0} 项", swipe.varChanges.length)}</span>`
       : '';
 
     const imagesHtml = !isEditing && Array.isArray(swipe.images) && swipe.images.length
       ? `<div class="msg-images">
            ${swipe.images.map(img => `
              <div class="msg-illustration-wrap">
-               <img class="msg-illustration" src="/api/media/${escapeHtml(img.filename)}" alt="${escapeHtml(img.prompt || '剧情插画')}" loading="lazy" />
+               <img class="msg-illustration" src="/api/media/${escapeHtml(img.filename)}" alt="${escapeHtml(img.prompt || tr("剧情插画"))}" loading="lazy" />
                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-                 <small style="flex:1;min-width:90px;">${escapeHtml((img.prompt || '剧情插画').slice(0, 32))}</small>
+                 <small style="flex:1;min-width:90px;">${escapeHtml((img.prompt || tr("剧情插画")).slice(0, 32))}</small>
                  <div style="display:flex;gap:4px;">
-                   <button class="btn-xs btn-soft" data-action="open-video-prompt" data-id="${escapeHtml(msg.id)}" data-value="${escapeHtml(img.filename)}" title="以此插画作为首帧生成动态视频">🎬 图生视频</button>
-                   <button class="btn-xs btn-danger" data-action="media-image-delete" data-id="${escapeHtml(msg.id)}" data-value="${escapeHtml(img.id)}">删图</button>
+                   <button class="btn-xs btn-soft" data-action="open-video-prompt" data-id="${escapeHtml(msg.id)}" data-value="${escapeHtml(img.filename)}" title="${tr("以此插画作为首帧生成动态视频")}">${tr("🎬 图生视频")}</button>
+                   <button class="btn-xs btn-danger" data-action="media-image-delete" data-id="${escapeHtml(msg.id)}" data-value="${escapeHtml(img.id)}">${tr("删图")}</button>
                  </div>
                </div>
              </div>
@@ -699,7 +753,7 @@ function renderChatStageHtml({ isClassic = false } = {}) {
     const vidElapsedSec = activeVidJob ? Math.max(1, Math.floor((Date.now() - activeVidJob.createdAt) / 1000)) : 0;
     const videoJobHtml = !isEditing && activeVidJob
       ? `<div class="video-job-banner" id="video-job-status-${escapeHtml(msg.id)}">
-           <span>🎬 正在生成海螺视频（${escapeHtml(activeVidJob.model)} · ${escapeHtml(activeVidJob.status || 'Processing')} · 已等待 ${vidElapsedSec}s）…</span>
+           <span>${tr("🎬 正在生成海螺视频（{0} · {1} · 已等待 {2}s）…", escapeHtml(activeVidJob.model), escapeHtml(activeVidJob.status || 'Processing'), vidElapsedSec)}</span>
          </div>`
       : '';
 
@@ -710,7 +764,7 @@ function renderChatStageHtml({ isClassic = false } = {}) {
                <video class="msg-video" controls preload="metadata" playsinline src="/api/media/${escapeHtml(v.filename)}"></video>
                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
                  <small>${escapeHtml(v.model || 'Hailuo')} · ${v.duration || 6}s · ${escapeHtml(v.resolution || '768P')}</small>
-                 <button class="btn-xs btn-danger" data-action="media-video-delete" data-id="${escapeHtml(msg.id)}" data-value="${escapeHtml(v.id)}">删视频</button>
+                 <button class="btn-xs btn-danger" data-action="media-video-delete" data-id="${escapeHtml(msg.id)}" data-value="${escapeHtml(v.id)}">${tr("删视频")}</button>
                </div>
              </div>
            `).join('')}
@@ -734,18 +788,18 @@ function renderChatStageHtml({ isClassic = false } = {}) {
             ${!ui.generating && !isEditing ? `
               <div class="msg-actions">
                 ${!isMine && swipeCount > 1 ? `
-                  <button data-action="swipe" data-id="${escapeHtml(msg.id)}" data-delta="-1" title="上一条版本">‹</button>
+                  <button data-action="swipe" data-id="${escapeHtml(msg.id)}" data-delta="-1" title="${tr("上一条版本")}">‹</button>
                   <span class="swipe-counter">${swipeIdx + 1}/${swipeCount}</span>
-                  <button data-action="swipe" data-id="${escapeHtml(msg.id)}" data-delta="1" title="下一条版本">›</button>
+                  <button data-action="swipe" data-id="${escapeHtml(msg.id)}" data-delta="1" title="${tr("下一条版本")}">›</button>
                 ` : ''}
-                ${!isMine && isLast ? `<button data-action="regenerate" title="生成新的候选版本">↻ 重摇</button>` : ''}
-                ${!isMine && isLast ? `<button data-action="continue" title="紧接当前内容续写">＋ 续写</button>` : ''}
-                <button data-action="msg-tts" data-id="${escapeHtml(msg.id)}" title="朗读本楼正文">${isSpeakingThis ? '⏹ 停读' : '🔊 朗读'}</button>
-                ${!isMine ? `<button data-action="open-image-prompt" data-id="${escapeHtml(msg.id)}" ${isBusyImage ? 'disabled' : ''} title="手动生成本楼剧情插画">${isBusyImage ? '🎨 生图中…' : '🎨 配图'}</button>` : ''}
-                ${!isMine ? `<button data-action="open-video-prompt" data-id="${escapeHtml(msg.id)}" ${activeVidJob ? 'disabled' : ''} title="手动生成 MiniMax 海螺剧情视频">${activeVidJob ? '🎬 生成中…' : '🎬 视频'}</button>` : ''}
-                <button data-action="start-edit-msg" data-id="${escapeHtml(msg.id)}">编辑</button>
-                <button data-action="open-branch-modal" data-index="${idx}">${isMine ? '改写为分支' : '分支'}</button>
-                <button data-action="open-delete-msg" data-id="${escapeHtml(msg.id)}" data-floor="${idx + 1}">删除</button>
+                ${!isMine && isLast ? `<button data-action="regenerate" title="${tr("生成新的候选版本")}">${tr("↻ 重摇")}</button>` : ''}
+                ${!isMine && isLast ? `<button data-action="continue" title="${tr("紧接当前内容续写")}">${tr("＋ 续写")}</button>` : ''}
+                <button data-action="msg-tts" data-id="${escapeHtml(msg.id)}" title="${tr("朗读本楼正文")}">${isSpeakingThis ? tr("⏹ 停读") : tr("🔊 朗读")}</button>
+                ${!isMine ? `<button data-action="open-image-prompt" data-id="${escapeHtml(msg.id)}" ${isBusyImage ? 'disabled' : ''} title="${tr("手动生成本楼剧情插画")}">${isBusyImage ? tr("🎨 生图中…") : tr("🎨 配图")}</button>` : ''}
+                ${!isMine ? `<button data-action="open-video-prompt" data-id="${escapeHtml(msg.id)}" ${activeVidJob ? 'disabled' : ''} title="${tr("手动生成 MiniMax 海螺剧情视频")}">${activeVidJob ? tr("🎬 生成中…") : tr("🎬 视频")}</button>` : ''}
+                <button data-action="start-edit-msg" data-id="${escapeHtml(msg.id)}">${tr("编辑")}</button>
+                <button data-action="open-branch-modal" data-index="${idx}">${isMine ? tr("改写为分支") : tr("分支")}</button>
+                <button data-action="open-delete-msg" data-id="${escapeHtml(msg.id)}" data-floor="${idx + 1}">${tr("删除")}</button>
               </div>
             ` : ''}
           </div>
@@ -756,8 +810,8 @@ function renderChatStageHtml({ isClassic = false } = {}) {
             ? `<div class="inline-edit-box">
                  <textarea id="edit-msg-textarea" rows="6">${escapeHtml(swipe.text)}</textarea>
                  <div class="inline-edit-actions">
-                   <button class="btn-xs btn-outline" data-action="cancel-edit-msg">取消</button>
-                   <button class="btn-xs btn-primary" data-action="save-edit-msg" data-id="${escapeHtml(msg.id)}">保存修改</button>
+                   <button class="btn-xs btn-outline" data-action="cancel-edit-msg">${tr("取消")}</button>
+                   <button class="btn-xs btn-primary" data-action="save-edit-msg" data-id="${escapeHtml(msg.id)}">${tr("保存修改")}</button>
                  </div>
                </div>`
             : `<div class="msg-prose">${renderMessageHtml(swipe.text, {
@@ -780,7 +834,7 @@ function renderChatStageHtml({ isClassic = false } = {}) {
             <div class="msg-footer">
               ${usageHtml}
               ${varChangeHtml}
-              ${swipe.short ? '<span class="tag">精简上下文</span>' : ''}
+              ${swipe.short ? `<span class="tag">${tr("精简上下文")}</span>` : ''}
               ${loreHtml}
             </div>
           ` : ''}
@@ -799,9 +853,9 @@ function renderChatStageHtml({ isClassic = false } = {}) {
     ? `
       ${ui.streamMode === 'send' && ui.streamUserText ? `
         <div class="msg-row mine">
-          <span class="avatar user-av">${escapeHtml([...(chat.user || '我')][0])}</span>
+          <span class="avatar user-av">${escapeHtml([...(chat.user || tr("我"))][0])}</span>
           <div class="msg-body-wrap">
-            <div class="msg-header"><div class="msg-author"><strong>${escapeHtml(chat.user || '旅人')}</strong></div></div>
+            <div class="msg-header"><div class="msg-author"><strong>${escapeHtml(chat.user || tr("旅人"))}</strong></div></div>
             <div class="msg-prose">${renderMessageHtml(ui.streamUserText)}</div>
           </div>
         </div>
@@ -811,7 +865,7 @@ function renderChatStageHtml({ isClassic = false } = {}) {
         <div class="msg-body-wrap">
           <div class="msg-header">
             <div class="msg-author"><strong>${escapeHtml(streamSpeakerCard?.name || charName)}</strong></div>
-            <button class="btn-xs btn-danger" data-action="abort-generate" ${ui.aborting ? 'disabled' : ''}>${ui.aborting ? '停止中…' : '⏹ 停止生成'}</button>
+            <button class="btn-xs btn-danger" data-action="abort-generate" ${ui.aborting ? 'disabled' : ''}>${ui.aborting ? tr("停止中…") : tr("⏹ 停止生成")}</button>
           </div>
           <div id="stream-think">${ui.streamThink && showThinking ? renderThinkingHtml(ui.streamThink, { streaming: true }) : ''}</div>
           <div id="stream-prose" class="msg-prose">
@@ -827,26 +881,26 @@ function renderChatStageHtml({ isClassic = false } = {}) {
   return `
     ${group ? `
       <div class="group-bar">
-        <strong style="font-size:12.5px;">👥 点角色接话：</strong>
+        <strong style="font-size:12.5px;">${tr("👥 点角色接话：")}</strong>
         ${groupMembers.map(m => `
           <button class="group-member-chip ${ui.generating && ui.groupNextSpeakerId === m.id ? 'speaking' : ''}"
-            data-action="group-speak" data-id="${escapeHtml(m.id)}" ${ui.generating || !conn.ready ? 'disabled' : ''} title="点选让 ${escapeHtml(m.name)} 单独接下一句话">
-            ${m.hasAvatar ? `<img src="/api/avatar/${escapeHtml(m.id)}" alt="" />` : `<span class="chip-fallback">${escapeHtml([...m.name][0] || '角')}</span>`}
+            data-action="group-speak" data-id="${escapeHtml(m.id)}" ${ui.generating || !conn.ready ? 'disabled' : ''} title="${tr("点选让 {0} 单独接下一句话", escapeHtml(m.name))}">
+            ${m.hasAvatar ? `<img src="/api/avatar/${escapeHtml(m.id)}" alt="" />` : `<span class="chip-fallback">${escapeHtml([...m.name][0] || tr("角"))}</span>`}
             <span>${escapeHtml(m.name)}</span>
           </button>
         `).join('')}
-        <button class="btn-xs btn-primary" data-action="group-next-turn" ${ui.generating || !conn.ready ? 'disabled' : ''}>▶ 下一位发言</button>
-        <button class="btn-xs btn-outline" data-action="group-toggle-mode" title="切换顺序轮流或随机接话">${group.turnMode === 'random' ? '🎲 随机轮流' : '🔄 顺序轮流'}</button>
-        <button class="btn-xs btn-outline" data-action="open-group-editor" data-id="${escapeHtml(group.id)}">⚙ 房间</button>
+        <button class="btn-xs btn-primary" data-action="group-next-turn" ${ui.generating || !conn.ready ? 'disabled' : ''}>${tr("▶ 下一位发言")}</button>
+        <button class="btn-xs btn-outline" data-action="group-toggle-mode" title="${tr("切换顺序轮流或随机接话")}">${group.turnMode === 'random' ? tr("🎲 随机轮流") : tr("🔄 顺序轮流")}</button>
+        <button class="btn-xs btn-outline" data-action="open-group-editor" data-id="${escapeHtml(group.id)}">${tr("⚙ 房间")}</button>
       </div>
     ` : ''}
 
     ${ui.floorSearchOpen ? `
       <div class="floor-search-bar">
-        <input type="search" id="floor-search-input" value="${escapeHtml(ui.floorSearch)}" placeholder="输入台词或关键词查找本段故事楼层…" data-input="floor-search" style="flex:1;min-width:180px;" />
-        <small id="floor-search-status">${ui.floorSearch.trim() ? `命中 ${searchHits.length} 楼` : '输入关键词查找'}</small>
-        <button class="btn-xs btn-soft" data-action="floor-search-next">下一命中 ↓</button>
-        <button class="btn-xs btn-outline" data-action="toggle-floor-search">✕ 收起</button>
+        <input type="search" id="floor-search-input" value="${escapeHtml(ui.floorSearch)}" placeholder="${tr("输入台词或关键词查找本段故事楼层…")}" data-input="floor-search" style="flex:1;min-width:180px;" />
+        <small id="floor-search-status">${ui.floorSearch.trim() ? tr("命中 {0} 楼", searchHits.length) : tr("输入关键词查找")}</small>
+        <button class="btn-xs btn-soft" data-action="floor-search-next">${tr("下一命中 ↓")}</button>
+        <button class="btn-xs btn-outline" data-action="toggle-floor-search">${tr("✕ 收起")}</button>
       </div>
     ` : ''}
 
@@ -854,35 +908,35 @@ function renderChatStageHtml({ isClassic = false } = {}) {
       <div class="chat-column">
         ${parentExists ? `
           <div style="margin-bottom:8px;">
-            <button class="btn-xs btn-outline" data-action="open-chat" data-id="${escapeHtml(chat.parentId)}">← 返回母存档</button>
+            <button class="btn-xs btn-outline" data-action="open-chat" data-id="${escapeHtml(chat.parentId)}">${tr("← 返回母存档")}</button>
           </div>
         ` : ''}
 
         ${chat.needsSummaryReminder && !ui.generating ? `
           <div class="reminder-banner">
-            <span>💡 已积累较长对话（${chat.messages.length} 楼），建议总结前情或发 <code>/存档</code> 轻装开新章以保持快速响应</span>
+            <span>${tr("💡 已积累较长对话（{0} 楼），建议总结前情或发", chat.messages.length)} <code>${tr("/存档")}</code> ${tr("轻装开新章以保持快速响应")}</span>
             <div style="display:flex;gap:6px;flex-wrap:wrap;">
-              <button class="btn-xs btn-soft" data-action="run-summarize" ${ui.summaryBusy ? 'disabled' : ''}>✨ 生成摘要</button>
-              <button class="btn-xs btn-primary" data-action="run-save-slot">💾 立即 /存档</button>
+              <button class="btn-xs btn-soft" data-action="run-summarize" ${ui.summaryBusy ? 'disabled' : ''}>${tr("✨ 生成摘要")}</button>
+              <button class="btn-xs btn-primary" data-action="run-save-slot">${tr("💾 立即 /存档")}</button>
             </div>
           </div>
         ` : ''}
 
         ${canPickOpening ? `
           <div class="opening-bar">
-            <div class="opening-bar-title">✦ 本角色卡包含 ${chat.openings.length} 个可选开局（发出第一句话前可任意切换）</div>
+            <div class="opening-bar-title">${tr("✦ 本角色卡包含 {0} 个可选开局（发出第一句话前可任意切换）", chat.openings.length)}</div>
             <div class="opening-chips">
               ${chat.openings.map(o => `
                 <button class="opening-chip ${chat.openingIndex === o.index ? 'active' : ''}"
                   data-action="select-opening" data-index="${o.index}">
-                  ${escapeHtml(o.title)}
+                  ${escapeHtml(openingTitle(o))}
                 </button>
               `).join('')}
             </div>
           </div>
         ` : ''}
 
-        ${messagesHtml || '<div style="text-align:center;padding:60px 0;color:var(--text-muted);">和 ' + escapeHtml(charName) + ' 说第一句话吧</div>'}
+        ${messagesHtml || `<div style="text-align:center;padding:60px 0;color:var(--text-muted);">${tr("和 {0} 说第一句话吧", escapeHtml(charName))}</div>`}
         ${streamingTail}
       </div>
     </div>
@@ -893,32 +947,32 @@ function renderChatStageHtml({ isClassic = false } = {}) {
           <div class="failure-box" role="alert">
             <div>⚠️ ${escapeHtml(failure)}</div>
             <div class="failure-actions">
-              <button class="btn-xs btn-soft" data-action="send">原样手动重试</button>
-              <button class="btn-xs btn-outline" data-action="send-short">精简上下文重试</button>
-              <button class="btn-xs btn-outline" data-action="open-panel" data-value="preset">调高 maxTokens</button>
-              <button class="btn-xs btn-outline" data-action="open-panel" data-value="provider">切换模型</button>
+              <button class="btn-xs btn-soft" data-action="send">${tr("原样手动重试")}</button>
+              <button class="btn-xs btn-outline" data-action="send-short">${tr("精简上下文重试")}</button>
+              <button class="btn-xs btn-outline" data-action="open-panel" data-value="preset">${tr("调高 maxTokens")}</button>
+              <button class="btn-xs btn-outline" data-action="open-panel" data-value="provider">${tr("切换模型")}</button>
             </div>
           </div>
         ` : ''}
         <textarea id="composer-input" rows="2" maxlength="8000"
-          placeholder="以「${escapeHtml(chat.user || persona?.name || '旅人')}」的身份对 ${escapeHtml(charName)} 说些什么…（支持 /存档、/读取存档；Enter 发送 · Shift+Enter 换行）"
+          placeholder="${tr("以「{0}」的身份对 {1} 说些什么…（支持 /存档、/读取存档；Enter 发送 · Shift+Enter 换行）", escapeHtml(chat.user || persona?.name || tr("旅人")), escapeHtml(charName))}"
           ${ui.generating ? 'disabled' : ''}>${escapeHtml(draft)}</textarea>
         <div class="composer-bar">
           <div class="composer-left">
-            <button id="composer-world-btn" class="btn-xs btn-outline" data-action="open-panel" data-value="world">📖 世界书${chat.world?.budget === 0 ? ' (关)' : (ui.worldPreview ? ` (${ui.worldPreview.used?.length || 0})` : '')}</button>
-            <button class="btn-xs btn-outline" data-action="open-panel" data-value="memory">💾 记忆/存档</button>
-            <button class="btn-xs btn-outline" data-action="open-panel" data-value="compat">📊 状态/规则</button>
-            <button class="btn-xs btn-outline" data-action="open-panel" data-value="widgets">🧩 挂件</button>
-            <button class="btn-xs btn-outline" data-action="toggle-floor-search">🔍 查楼</button>
-            <button class="btn-xs btn-outline" data-action="open-prompt-preview">🔍 提示词</button>
-            <button class="btn-xs btn-outline" data-action="open-panel" data-value="preset">🎛️ ${escapeHtml(preset?.name?.slice(0, 8) || '预设')} · ${preset?.maxTokens || 4096}</button>
-            ${!group ? `<button class="btn-xs btn-outline" data-action="new-chat" data-id="${escapeHtml(chat.cardId)}">＋ 新故事</button>` : ''}
+            <button id="composer-world-btn" class="btn-xs btn-outline" data-action="open-panel" data-value="world">${tr("📖 世界书{0}", chat.world?.budget === 0 ? tr(" (关)") : (ui.worldPreview ? ` (${ui.worldPreview.used?.length || 0})` : ''))}</button>
+            <button class="btn-xs btn-outline" data-action="open-panel" data-value="memory">${tr("💾 记忆/存档")}</button>
+            <button class="btn-xs btn-outline" data-action="open-panel" data-value="compat">${tr("📊 状态/规则")}</button>
+            <button class="btn-xs btn-outline" data-action="open-panel" data-value="widgets">${tr("🧩 挂件")}</button>
+            <button class="btn-xs btn-outline" data-action="toggle-floor-search">${tr("🔍 查楼")}</button>
+            <button class="btn-xs btn-outline" data-action="open-prompt-preview">${tr("🔍 提示词")}</button>
+            <button class="btn-xs btn-outline" data-action="open-panel" data-value="preset" title="${escapeHtml(preset?.name || tr("预设"))}">🎛️ ${getLocale() === "en" ? tr("预设") : escapeHtml(preset?.name?.slice(0, 8) || tr("预设"))} · ${preset?.maxTokens || 4096}</button>
+            ${!group ? `<button class="btn-xs btn-outline" data-action="new-chat" data-id="${escapeHtml(chat.cardId)}">${tr("＋ 新故事")}</button>` : ''}
           </div>
           <div class="composer-right">
-            ${!ui.generating && group ? `<button class="btn-outline" data-action="post-user-only" title="仅发出你的台词，由你手选下一位发言角色">仅发发言</button>` : ''}
+            ${!ui.generating && group ? `<button class="btn-outline" data-action="post-user-only" title="${tr("仅发出你的台词，由你手选下一位发言角色")}">${tr("仅发发言")}</button>` : ''}
             ${ui.generating
-              ? `<button class="btn-danger" data-action="abort-generate" ${ui.aborting ? 'disabled' : ''}>${ui.aborting ? '停止中…' : '⏹ 停止'}</button>`
-              : `<button id="send-btn" class="btn-primary" data-action="send" ${conn.ready ? '' : 'disabled'}>发送 ↑</button>`}
+              ? `<button class="btn-danger" data-action="abort-generate" ${ui.aborting ? 'disabled' : ''}>${ui.aborting ? tr("停止中…") : tr("⏹ 停止")}</button>`
+              : `<button id="send-btn" class="btn-primary" data-action="send" ${conn.ready || parseSaveCommand(draft) ? '' : 'disabled'}>${tr("发送 ↑")}</button>`}
           </div>
         </div>
       </div>
@@ -939,15 +993,15 @@ function renderWorkbenchContent(tab) {
     return `
       <div class="panel-section">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-          <strong>全部故事与分支</strong>
+          <strong>${tr("全部故事与分支")}</strong>
           <div style="display:flex;gap:6px;flex-wrap:wrap;">
-            <button class="btn-xs btn-outline" data-action="nav" data-value="home">大厅</button>
-            <button class="btn-xs btn-outline" data-action="nav" data-value="cards">角色卡库</button>
-            <button class="btn-xs btn-soft" data-action="open-save-slots">📚 存档</button>
-            <button class="btn-xs btn-soft" data-action="import-card">+ 导入</button>
+            <button class="btn-xs btn-outline" data-action="nav" data-value="home">${tr("大厅")}</button>
+            <button class="btn-xs btn-outline" data-action="nav" data-value="cards">${tr("角色卡库")}</button>
+            <button class="btn-xs btn-soft" data-action="open-save-slots">${tr("📚 存档")}</button>
+            <button class="btn-xs btn-soft" data-action="import-card">${tr("+ 导入")}</button>
           </div>
         </div>
-        <input type="search" id="story-search-input" value="${escapeHtml(ui.storySearch)}" placeholder="筛选故事标题、角色或剧情关键词…" data-input="story-search" />
+        <input type="search" id="story-search-input" value="${escapeHtml(ui.storySearch)}" placeholder="${tr("筛选故事标题、角色或剧情关键词…")}" data-input="story-search" />
         <div id="story-list-items">${renderStoryListHtml()}</div>
       </div>
     `;
@@ -962,8 +1016,8 @@ function renderShellModernOrStarlight(isStarlight) {
   const activeCard = ui.chat ? getCard(ui.chat.cardId) : null;
   const activeGroup = ui.chat?.group || null;
   const headerTitle = ui.view === 'chat' && ui.chat
-    ? `${activeGroup ? `👥 ${activeGroup.name}` : (activeCard?.name || '故事')}${ui.chat.title ? ' · ' + ui.chat.title : ''}`
-    : ui.view === 'cards' ? '角色卡库' : 'MiniMaxTavern · 酒馆大厅';
+    ? `${activeGroup ? `👥 ${activeGroup.name}` : (activeCard?.name || tr("故事"))}${ui.chat.title ? ' · ' + ui.chat.title : ''}`
+    : ui.view === 'cards' ? tr("角色卡库") : tr("MiniMaxTavern · 酒馆大厅");
 
   const stageHtml = ui.view === 'chat' && ui.chat
     ? renderChatStageHtml({ isClassic: false })
@@ -979,41 +1033,41 @@ function renderShellModernOrStarlight(isStarlight) {
             <span class="brand-icon">✦</span>
             <span class="brand-text">
               <strong>MiniMaxTavern</strong>
-              <small>${isStarlight ? '星 灯 酒 馆' : '原生类 ST 酒馆'}</small>
+              <small>${isStarlight ? tr("星 灯 酒 馆") : tr("原生类 ST 酒馆")}</small>
             </span>
           </button>
-          <button class="btn-xs btn-outline" data-action="toggle-left" title="收起左栏">«</button>
+          <button class="btn-xs btn-outline" data-action="toggle-left" title="${tr("收起左栏")}">«</button>
         </div>
 
         <div class="sidebar-actions">
           <div style="display:flex;gap:6px;">
-            <button class="btn-soft" style="flex:1;font-size:12.5px;" data-action="import-card">＋ 导入角色卡</button>
-            <button class="btn-outline" style="font-size:12.5px;" data-action="open-card-editor" title="手写新建角色卡">✎ 新建</button>
+            <button class="btn-soft" style="flex:1;font-size:12.5px;" data-action="import-card">${tr("＋ 导入角色卡")}</button>
+            <button class="btn-outline" style="font-size:12.5px;" data-action="open-card-editor" title="${tr("手写新建角色卡")}">${tr("✎ 新建")}</button>
           </div>
           <div class="sidebar-nav">
-            <button class="${ui.view === 'home' ? 'active' : ''}" data-action="nav" data-value="home">大厅</button>
-            <button class="${ui.view === 'cards' ? 'active' : ''}" data-action="nav" data-value="cards">角色库</button>
-            <button data-action="open-group-editor">👥 群聊</button>
-            <button data-action="open-save-slots">📚 存档</button>
+            <button class="${ui.view === 'home' ? 'active' : ''}" data-action="nav" data-value="home">${tr("大厅")}</button>
+            <button class="${ui.view === 'cards' ? 'active' : ''}" data-action="nav" data-value="cards">${tr("角色库")}</button>
+            <button data-action="open-group-editor">${tr("👥 群聊")}</button>
+            <button data-action="open-save-slots">${tr("📚 存档")}</button>
           </div>
         </div>
 
         <div class="story-list">
           <div class="story-list-label">
-            <span>最近故事 (${ui.state.chats.length})</span>
-            ${isStarlight ? `<button class="btn-xs" data-action="open-panel" data-value="memory">记忆</button>` : `<button class="btn-xs" data-action="open-panel" data-value="world">世界书</button>`}
+            <span>${tr("最近故事 ({0})", ui.state.chats.length)}</span>
+            ${isStarlight ? `<button class="btn-xs" data-action="open-panel" data-value="memory">${tr("记忆")}</button>` : `<button class="btn-xs" data-action="open-panel" data-value="world">${tr("世界书")}</button>`}
           </div>
-          <input type="search" id="story-search-input" value="${escapeHtml(ui.storySearch)}" placeholder="搜索故事 / 角色…" data-input="story-search" style="margin-bottom:8px;padding:6px 10px;font-size:12.5px;" />
+          <input type="search" id="story-search-input" value="${escapeHtml(ui.storySearch)}" placeholder="${tr("搜索故事 / 角色…")}" data-input="story-search" style="margin-bottom:8px;padding:6px 10px;font-size:12.5px;" />
           <div id="story-list-items">${renderStoryListHtml()}</div>
         </div>
 
         <div class="sidebar-foot">
-          <div class="swatch-row" title="切换氛围背景">
+          <div class="swatch-row" title="${tr("切换氛围背景")}">
             ${['snow-inn', 'xianxia', 'amber-hearth', 'minimal-dark'].map(b => `
               <button class="swatch ${b} ${ui.state.settings.backdrop === b ? 'active' : ''}" data-action="set-backdrop" data-value="${b}" aria-label="${b}"></button>
             `).join('')}
           </div>
-          <button class="btn-xs btn-outline" data-action="open-panel" data-value="provider">⚙ 样式与通道</button>
+          <button class="btn-xs btn-outline" data-action="open-panel" data-value="provider">${tr("⚙ 样式与通道")}</button>
         </div>
       </aside>
     ` : ''}
@@ -1021,20 +1075,21 @@ function renderShellModernOrStarlight(isStarlight) {
     <main class="main-stage">
       <header class="topbar">
         <div class="topbar-left">
-          ${!ui.leftOpen ? `<button class="btn-xs btn-outline" data-action="toggle-left">☰ 侧栏</button>` : ''}
+          ${!ui.leftOpen ? `<button class="btn-xs btn-outline" data-action="toggle-left">${tr("☰ 侧栏")}</button>` : ''}
           <span class="topbar-title">${escapeHtml(headerTitle)}</span>
         </div>
         <div class="topbar-right">
+          ${renderLanguageButton()}
           ${renderQuickModelSelectHtml()}
-          <button class="status-pill js-status-pill ${conn.cls}" data-action="open-panel" data-value="provider">
+          <button title="${escapeHtml(conn.text)}" class="status-pill js-status-pill ${conn.cls}" data-action="open-panel" data-value="provider">
             <span class="dot"></span><span>${escapeHtml(conn.text)}</span>
           </button>
           ${!isStarlight ? `
             <button class="btn-xs ${ui.rightOpen ? 'btn-soft' : 'btn-outline'}" data-action="toggle-right">
-              ${ui.rightOpen ? '收起工作台 ◨' : '展开工作台 ◧'}
+              ${ui.rightOpen ? tr("收起工作台 ◨") : tr("展开工作台 ◧")}
             </button>
           ` : `
-            <button class="btn-xs btn-outline" data-action="open-panel" data-value="provider">切换样式</button>
+            <button class="btn-xs btn-outline" data-action="open-panel" data-value="provider">${tr("切换样式")}</button>
           `}
         </div>
       </header>
@@ -1050,16 +1105,17 @@ function renderShellModernOrStarlight(isStarlight) {
       <aside class="workbench">
         <div class="workbench-tabs">
           ${[
-            ['world', '世界书'],
-            ['memory', '记忆/存档'],
-            ['compat', '状态/规则'],
-            ['widgets', '挂件'],
-            ['preset', '预设'],
-            ['card', '角色/群聊'],
-            ['provider', '通道/语音']
+            ['world', tr("世界书")],
+            ['memory', tr("记忆/存档")],
+            ['compat', tr("状态/规则")],
+            ['widgets', tr("挂件")],
+            ['preset', tr("预设")],
+            ['card', tr("角色/群聊")],
+            ['provider', tr("通道/语音")]
           ].map(([k, label]) => `
             <button class="${ui.rightTab === k ? 'active' : ''}" data-action="right-tab" data-value="${k}">${label}</button>
           `).join('')}
+          <button class="workbench-close" data-action="toggle-right" aria-label="${tr('关闭')}">✕</button>
         </div>
         <div class="workbench-body" id="workbench-scroll">
           ${renderWorkbenchContent(ui.rightTab)}
@@ -1075,14 +1131,14 @@ function renderShellClassicST() {
   const activeGroup = ui.chat?.group || null;
 
   const icons = [
-    ['stories', '☰', '故事/大厅'],
-    ['provider', '🔌', '通道/语音'],
-    ['world', '📖', '世界书'],
-    ['memory', '💾', '记忆/存档'],
-    ['compat', '🧩', '状态/规则'],
-    ['widgets', '🎲', '挂件'],
-    ['preset', '🎛️', '预设参数'],
-    ['card', '🎭', '角色/群聊']
+    ['stories', '☰', tr("故事/大厅")],
+    ['provider', '🔌', tr("通道/语音")],
+    ['world', '📖', tr("世界书")],
+    ['memory', '💾', tr("记忆/存档")],
+    ['compat', '🧩', tr("状态/规则")],
+    ['widgets', '🎲', tr("挂件")],
+    ['preset', '🎛️', tr("预设参数")],
+    ['card', '🎭', tr("角色/群聊")]
   ];
 
   const stageHtml = ui.view === 'chat' && ui.chat
@@ -1100,13 +1156,14 @@ function renderShellClassicST() {
               <span>${icon}</span><span>${label}</span>
             </button>
           `).join('')}
-          <button class="classic-icon-btn" data-action="import-card"><span>＋</span><span>导入卡</span></button>
-          <button class="classic-icon-btn" data-action="open-card-editor"><span>✎</span><span>新建卡</span></button>
+          <button class="classic-icon-btn" data-action="import-card"><span>＋</span><span>${tr("导入卡")}</span></button>
+          <button class="classic-icon-btn" data-action="open-card-editor"><span>✎</span><span>${tr("新建卡")}</span></button>
         </div>
 
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+          ${renderLanguageButton()}
           ${renderQuickModelSelectHtml()}
-          <button class="status-pill js-status-pill ${conn.cls}" data-action="classic-drawer" data-value="provider">
+          <button title="${escapeHtml(conn.text)}" class="status-pill js-status-pill ${conn.cls}" data-action="classic-drawer" data-value="provider">
             <span class="dot"></span><span>${escapeHtml(conn.text)}</span>
           </button>
         </div>
@@ -1118,8 +1175,8 @@ function renderShellClassicST() {
         <div class="classic-drawer-anchor">
           <div class="classic-drawer">
             <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-              <strong style="color:var(--accent);">经典抽屉面板</strong>
-              <button class="btn-xs btn-outline" data-action="classic-drawer" data-value="">收起 ▲</button>
+              <strong style="color:var(--accent);">${tr("经典抽屉面板")}</strong>
+              <button class="btn-xs btn-outline" data-action="classic-drawer" data-value="">${tr("收起 ▲")}</button>
             </div>
             <div id="classic-drawer-body">${renderWorkbenchContent(ui.classicDrawer)}</div>
           </div>
@@ -1130,8 +1187,8 @@ function renderShellClassicST() {
         <div class="classic-glass-card">
           ${ui.view === 'chat' && ui.chat ? `
             <div style="padding:10px 16px;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;background:rgba(0,0,0,0.2);">
-              <strong style="color:var(--accent);">${escapeHtml(activeGroup ? `👥 ${activeGroup.name}` : (activeCard?.name || '故事'))}${ui.chat.title ? ' · ' + escapeHtml(ui.chat.title) : ''}</strong>
-              <small>点击顶部图标展开面板 · 左右箭头 ‹ › 切换 Swipe</small>
+              <strong style="color:var(--accent);">${escapeHtml(activeGroup ? `👥 ${activeGroup.name}` : (activeCard?.name || tr("故事")))}${ui.chat.title ? ' · ' + escapeHtml(ui.chat.title) : ''}</strong>
+              <small>${tr("点击顶部图标展开面板 · 左右箭头 ‹ › 切换 Swipe")}</small>
             </div>
           ` : ''}
           ${stageHtml}
@@ -1166,16 +1223,16 @@ function renderModal() {
     html = renderRegexEditorModal(ui.modalData);
   } else if (ui.modal === 'panel') {
     const titles = {
-      world: '📖 世界书管理与预览',
-      memory: '💾 记忆摘要、作者注释与存档',
-      compat: '🧩 互动状态栏、数值与正则规则',
-      widgets: '🎲 掷骰器、随手记与 DIY 挂件',
-      preset: '🎛️ 提示词预设与参数',
-      card: '🎭 角色卡、群聊与玩家人设',
-      provider: '⚙ 模型通道、语音朗读与剧情配图'
+      world: tr("📖 世界书管理与预览"),
+      memory: tr("💾 记忆摘要、作者注释与存档"),
+      compat: tr("🧩 互动状态栏、数值与正则规则"),
+      widgets: tr("🎲 掷骰器、随手记与 DIY 挂件"),
+      preset: tr("🎛️ 提示词预设与参数"),
+      card: tr("🎭 角色卡、群聊与玩家人设"),
+      provider: tr("⚙ 模型通道、语音朗读与剧情配图")
     };
     html = renderPanelModal({
-      title: titles[ui.modalData.tab] || '设置',
+      title: titles[ui.modalData.tab] || tr("设置"),
       bodyHtml: renderWorkbenchContent(ui.modalData.tab)
     });
   } else if (ui.modal === 'branch') {
@@ -1217,6 +1274,7 @@ function renderModal() {
 
 function render({ scrollBottom = false } = {}) {
   if (!ui.state) return;
+  if (ui.state.settings?.language !== getLocale()) applyLanguage(ui.state.settings.language);
   beginRenderCycle();
   applyThemeAttrs();
 
@@ -1238,6 +1296,8 @@ function render({ scrollBottom = false } = {}) {
   if (composer && ui.chat) {
     composer.addEventListener('input', () => {
       ui.drafts.set(ui.chat.id, composer.value);
+      const sendBtn = $('#send-btn');
+      if (sendBtn) sendBtn.disabled = !getConnectionSummary().ready && !parseSaveCommand(composer.value);
     });
     composer.addEventListener('keydown', e => {
       if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
@@ -1260,7 +1320,7 @@ function render({ scrollBottom = false } = {}) {
         input.focus();
         input.scrollIntoView({ block: 'nearest' });
       }
-      showToast('已将动作指令填入输入框，确认无误后点击发送 ↑');
+      showToast(tr("已将动作指令填入输入框，确认无误后点击发送 ↑"));
     }
   });
 
@@ -1307,7 +1367,7 @@ function snapshotCardEditorForm() {
   c.creator_notes = $('#ce-notes')?.value ?? c.creator_notes;
   c.alternate_greetings = [...document.querySelectorAll('.ce-alt-text')].map(el => el.value);
   c.embeddedBook = {
-    name: c.embeddedBook?.name || `${c.name || '角色'} · 内置世界书`,
+    name: c.embeddedBook?.name || tr("{0} · 内置世界书", c.name || tr("角色")),
     entries: collectEntryCards('.ce-entry-item')
   };
   c.linkedWorldbookIds = [...document.querySelectorAll('.ce-linked-wb:checked')].map(el => el.value);
@@ -1332,16 +1392,16 @@ async function handleSlashSave(rawTitle = '') {
   if (!hasSummary) {
     const conn = getConnectionSummary();
     if (!conn.ready) {
-      throw new Error('当前对话尚无文字摘要且模型未连接，请先在右侧「记忆/存档」面板手写摘要后再 /存档');
+      throw new Error(tr("当前对话尚无文字摘要且模型未连接，请先在右侧「记忆/存档」面板手写摘要后再 /存档"));
     }
-    showToast('当前对话尚无摘要，正在为您自动归纳前情并写入存档…');
+    showToast(tr("当前对话尚无摘要，正在为您自动归纳前情并写入存档…"));
     res = await post('chat/summarize', { id: ui.chat.id, createSaveSlot: true, title: title || undefined });
   } else {
     res = await post('save/create', { chatId: ui.chat.id, title: title || undefined });
   }
   ui.state = res;
   if (res.chat) ui.chat = res.chat;
-  showToast(`💾 已存入进度存档「${res.saveSlot?.title || title || '最新存档'}」`);
+  showToast(tr("💾 已存入进度存档「{0}」", res.saveSlot?.title || title || tr("最新存档")));
   render();
 }
 
@@ -1353,7 +1413,7 @@ async function handleSlashLoad(rawQuery = '') {
     ui.modal = 'save-slots';
     ui.modalData = { query: '' };
     renderModal();
-    showToast('请选择要读取的进度存档（或直接输入 /读取存档 关键词）');
+    showToast(tr("请选择要读取的进度存档（或直接输入 /读取存档 关键词）"));
     return;
   }
   const res = await post('save/load', {
@@ -1368,9 +1428,15 @@ async function handleSlashLoad(rawQuery = '') {
   ui.view = 'chat';
   ui.modal = null;
   ui.modalData = null;
-  showToast(`📂 已载入存档「${res.loadedSave?.title || ''}」并开启轻装新对话！`);
+  showToast(tr("📂 已载入存档「{0}」并开启轻装新对话！", res.loadedSave?.title || ''));
   render({ scrollBottom: true });
   scheduleWorldPreview();
+}
+
+function parseSaveCommand(text) {
+  const match = text?.trim().match(/^\/(存档|save|读取存档|读档|load)(?:\s+([\s\S]*))?$/i);
+  if (!match) return null;
+  return { save: /^(存档|save)$/i.test(match[1]), argument: match[2] || '' };
 }
 
 async function runGenerate(mode = 'send', { short = false, speakerCardId = '' } = {}) {
@@ -1380,25 +1446,16 @@ async function runGenerate(mode = 'send', { short = false, speakerCardId = '' } 
   if (mode === 'send') {
     text = ($('#composer-input')?.value ?? ui.drafts.get(ui.chat.id) ?? '').trim();
     if (!text) return;
-    const saveMatch = text.match(/^\/存档(?:\s+([\s\S]*))?$/);
-    if (saveMatch) {
+    const command = parseSaveCommand(text);
+    if (command) {
       ui.drafts.delete(ui.chat.id);
       if ($('#composer-input')) $('#composer-input').value = '';
+      if ($('#send-btn')) $('#send-btn').disabled = !getConnectionSummary().ready;
       try {
-        await handleSlashSave(saveMatch[1] || '');
+        if (command.save) await handleSlashSave(command.argument);
+        else await handleSlashLoad(command.argument);
       } catch (err) {
-        showToast(err.message || '存档失败');
-      }
-      return;
-    }
-    const loadMatch = text.match(/^\/(?:读取存档|读档)(?:\s+([\s\S]*))?$/);
-    if (loadMatch) {
-      ui.drafts.delete(ui.chat.id);
-      if ($('#composer-input')) $('#composer-input').value = '';
-      try {
-        await handleSlashLoad(loadMatch[1] || '');
-      } catch (err) {
-        showToast(err.message || '读取存档失败');
+        showToast(err.message || (command.save ? tr("存档失败") : tr("读取存档失败")));
       }
       return;
     }
@@ -1407,7 +1464,7 @@ async function runGenerate(mode = 'send', { short = false, speakerCardId = '' } 
 
   const conn = getConnectionSummary();
   if (!conn.ready) {
-    showToast(conn.banner || '当前模型通道未就绪');
+    showToast(conn.banner || tr("当前模型通道未就绪"));
     return;
   }
 
@@ -1485,16 +1542,16 @@ async function runGenerate(mode = 'send', { short = false, speakerCardId = '' } 
 
     if (result?.stopped) {
       wasStopped = true;
-      showToast(result.message || '已停止本次生成，草稿已保留');
+      showToast(result.message || tr("已停止本次生成，草稿已保留"));
     } else if (result?.chat) {
       ui.state = result;
       ui.chat = result.chat;
       if (mode === 'send') ui.drafts.delete(ui.chat.id);
-      if (result.aborted) showToast('已停止生成，并保存已输出的正文');
+      if (result.aborted) showToast(tr("已停止生成，并保存已输出的正文"));
     }
   } catch (err) {
-    ui.failures.set(ui.chat.id, err.message || '生成回复失败');
-    showToast(err.message || '生成失败，草稿已保留');
+    ui.failures.set(ui.chat.id, err.message || tr("生成回复失败"));
+    showToast(err.message || tr("生成失败，草稿已保留"));
   } finally {
     if (rafId) cancelAnimationFrame(rafId);
     stopGenTimer();
@@ -1531,23 +1588,23 @@ function ensureVideoPolling() {
           ui.videoJobs.delete(msgId);
           if (res.cards) ui.state = res;
           if (res.chat && ui.chat?.id === res.chat.id) ui.chat = res.chat;
-          showToast('🎬 MiniMax 海螺剧情视频已生成并永久保存！');
+          showToast(tr("🎬 MiniMax 海螺剧情视频已生成并永久保存！"));
           render();
         } else if (updated.status === 'Fail') {
           ui.videoJobs.delete(msgId);
-          showToast(`视频生成未能完成：${updated.error || '请检查参数或描述词'}`);
+          showToast(tr("视频生成未能完成：{0}", updated.error || tr("请检查参数或描述词")));
           render();
         } else {
           ui.videoJobs.set(msgId, updated);
           const banner = $(`#video-job-status-${msgId}`);
           if (banner) {
             const sec = Math.max(1, Math.floor((Date.now() - updated.createdAt) / 1000));
-            banner.innerHTML = `<span>🎬 正在生成海螺视频（${escapeHtml(updated.model)} · ${escapeHtml(updated.status || 'Processing')} · 已等待 ${sec}s）…</span>`;
+            banner.innerHTML = `<span>${tr("🎬 正在生成海螺视频（{0} · {1} · 已等待 {2}s）…", escapeHtml(updated.model), escapeHtml(updated.status || 'Processing'), sec)}</span>`;
           }
         }
       } catch (err) {
         ui.videoJobs.delete(msgId);
-        showToast(err.message || '查询视频任务失败');
+        showToast(err.message || tr("查询视频任务失败"));
         render();
       }
     }
@@ -1586,7 +1643,7 @@ async function openChatById(chatId) {
 async function handleFileUpload(file) {
   if (!file) return;
   if (file.size > 16 * 1024 * 1024 || !/\.(png|json)$/i.test(file.name)) {
-    return showToast('请选择 16 MB 以内的 PNG 或 JSON 角色卡');
+    return showToast(tr("请选择 16 MB 以内的 PNG 或 JSON 角色卡"));
   }
   const reader = new FileReader();
   reader.onload = async () => {
@@ -1599,7 +1656,7 @@ async function handleFileUpload(file) {
         ui.worldPreview = null;
         ui.view = 'chat';
       }
-      showToast(`已导入角色卡「${res.card.name}」`);
+      showToast(tr("已导入角色卡「{0}」", res.card.name));
       render({ scrollBottom: true });
       if (res.chat) scheduleWorldPreview();
     } catch (err) {
@@ -1623,7 +1680,7 @@ async function loadExportDir(dir) {
     data.error = '';
   } catch (err) {
     data.dir = dir;
-    data.error = err.message || '无法读取该目录';
+    data.error = err.message || tr("无法读取该目录");
   }
   if (ui.modalData !== source || ui.modal !== 'export-dir') return;
   data.cardName = $('#export-name')?.value ?? data.cardName;
@@ -1639,6 +1696,10 @@ async function handleActionClick(btn) {
 
   try {
     switch (action) {
+      case 'switch-language':
+        await switchLanguage(btn);
+        return;
+
       case 'nav':
         ui.view = val;
         if (val !== 'chat') ui.chat = null;
@@ -1688,11 +1749,11 @@ async function handleActionClick(btn) {
       case 'card-export-all-save': {
         const all = action === 'card-export-all-save';
         const card = all ? null : ui.state.cards.find(c => c.id === id);
-        if (!all && !card) throw new Error('找不到这张角色卡');
+        if (!all && !card) throw new Error(tr("找不到这张角色卡"));
         const stem = cardFileStem(card);
         const result = await saveCardAs(card, stem);
         if (result !== null) {
-          if (result) showToast('已保存 ' + result);
+          if (result) showToast(tr("已保存 ") + result);
           return;
         }
         ui.modal = 'export-dir';
@@ -1730,10 +1791,10 @@ async function handleActionClick(btn) {
         const data = ui.modalData || {};
         const input = $('#export-dir-input');
         const dir = input ? input.value.trim() : '';
-        if (!dir) return showToast('请先填写或选择一个保存位置');
+        if (!dir) return showToast(tr("请先填写或选择一个保存位置"));
 
         const name = $('#export-name').value.trim();
-        if (!name) return showToast('请输入文件名');
+        if (!name) return showToast(tr("请输入文件名"));
         const format = $('#export-format-select')?.value || 'zip';
         btn.disabled = true;
         try {
@@ -1744,7 +1805,7 @@ async function handleActionClick(btn) {
             ui.modalData = null;
             renderModal();
           }
-          showToast('已保存 ' + saved.path);
+          showToast(tr("已保存 ") + saved.path);
         } finally {
           btn.disabled = false;
         }
@@ -1757,7 +1818,7 @@ async function handleActionClick(btn) {
         ui.chat = res.chat;
         ui.worldPreview = null;
         ui.view = 'chat';
-        showToast(`已载入示例角色「${res.card.name}」`);
+        showToast(tr("已载入示例角色「{0}」", res.card.name));
         render({ scrollBottom: true });
         scheduleWorldPreview();
         return;
@@ -1780,13 +1841,13 @@ async function handleActionClick(btn) {
       }
 
       case 'delete-chat': {
-        if (!confirm('确认删除这段故事存档？对应角色卡会保留。')) return;
+        if (!confirm(tr("确认删除这段故事存档？对应角色卡会保留。"))) return;
         ui.state = await post('chat/delete', { id });
         if (ui.chat?.id === id) {
           ui.chat = null;
           ui.view = 'home';
         }
-        showToast('存档已删除');
+        showToast(tr("存档已删除"));
         render();
         return;
       }
@@ -1821,7 +1882,7 @@ async function handleActionClick(btn) {
         ui.aborting = true;
         document.querySelectorAll('[data-action="abort-generate"]').forEach(b => {
           b.disabled = true;
-          b.textContent = '停止中…';
+          b.textContent = tr("停止中…");
         });
         const waitEl = $('#gen-wait-text');
         if (waitEl && !ui.streamProse) waitEl.textContent = formatWaitText();
@@ -1864,7 +1925,7 @@ async function handleActionClick(btn) {
         ui.state = res;
         ui.chat = res.chat;
         ui.editingMsgId = null;
-        showToast('消息已保存');
+        showToast(tr("消息已保存"));
         render();
         return;
       }
@@ -1878,7 +1939,7 @@ async function handleActionClick(btn) {
         ui.modalData = {
           floorIndex: idx,
           isUserFloor: msg?.role === 'user',
-          defaultTitle: `${(card?.name || '故事').slice(0, 14)} · 分支 ${count}`
+          defaultTitle: tr("{0} · 分支 {1}", (card?.name || tr("故事")).slice(0, 14), count)
         };
         renderModal();
         $('#branch-title-input')?.select();
@@ -1902,7 +1963,7 @@ async function handleActionClick(btn) {
           ui.drafts.set(res.chat.id, getActiveSwipe(msg).text);
         }
         ui.modal = null;
-        showToast('平行分支已创建，原存档保持不变');
+        showToast(tr("平行分支已创建，原存档保持不变"));
         render({ scrollBottom: true });
         scheduleWorldPreview();
         return;
@@ -1923,7 +1984,7 @@ async function handleActionClick(btn) {
         ui.state = res;
         ui.chat = res.chat;
         ui.modal = null;
-        showToast(btn.dataset.truncate === '1' ? '已删除该楼层及后续对话' : '已删除该楼层');
+        showToast(btn.dataset.truncate === '1' ? tr("已删除该楼层及后续对话") : tr("已删除该楼层"));
         render();
         scheduleWorldPreview();
         return;
@@ -1950,7 +2011,7 @@ async function handleActionClick(btn) {
             tags: [],
             creator: '',
             character_version: '1.0',
-            embeddedBook: { name: '内置世界书', entries: [] },
+            embeddedBook: { name: tr("内置世界书"), entries: [] },
             linkedWorldbookIds: []
           };
         }
@@ -2022,17 +2083,17 @@ async function handleActionClick(btn) {
           ui.worldPreview = null;
           ui.view = 'chat';
         }
-        showToast(`角色卡「${res.card.name}」已保存`);
+        showToast(tr("角色卡「{0}」已保存", res.card.name));
         render({ scrollBottom: Boolean(res.chat) });
         scheduleWorldPreview();
         return;
       }
 
       case 'card-delete-confirm': {
-        if (!confirm('确认从角色库删除这张角色卡？已保存的故事不会被强行删除。')) return;
+        if (!confirm(tr("确认从角色库删除这张角色卡？已保存的故事不会被强行删除。"))) return;
         ui.state = await post('card/delete', { id });
         ui.modal = null;
-        showToast('角色卡已删除');
+        showToast(tr("角色卡已删除"));
         render();
         return;
       }
@@ -2073,17 +2134,17 @@ async function handleActionClick(btn) {
         const res = await post('worldbook/save', { worldbook: ui.modalData.worldbook });
         ui.state = res;
         ui.modal = null;
-        showToast(`世界书「${res.worldbook.name}」已保存`);
+        showToast(tr("世界书「{0}」已保存", res.worldbook.name));
         render();
         scheduleWorldPreview();
         return;
       }
 
       case 'wb-delete': {
-        if (!confirm('确认删除整本独立世界书？')) return;
+        if (!confirm(tr("确认删除整本独立世界书？"))) return;
         ui.state = await post('worldbook/delete', { id });
         ui.modal = null;
-        showToast('世界书已删除');
+        showToast(tr("世界书已删除"));
         render();
         scheduleWorldPreview();
         return;
@@ -2125,7 +2186,7 @@ async function handleActionClick(btn) {
           activate: true,
           preset: {
             id,
-            name: $('#preset-name')?.value || '自定义预设',
+            name: $('#preset-name')?.value || tr("自定义预设"),
             maxTokens: Number($('#preset-max-tokens')?.value) || 4096,
             temperature: Number($('#preset-temp')?.value) ?? 0.85,
             maxContextChars: Number($('#preset-context')?.value) || 48000,
@@ -2134,7 +2195,7 @@ async function handleActionClick(btn) {
           }
         });
         ui.state = res;
-        showToast(`预设「${res.preset.name}」已保存`);
+        showToast(tr("预设「{0}」已保存", res.preset.name));
         render();
         return;
       }
@@ -2143,7 +2204,7 @@ async function handleActionClick(btn) {
         const res = await post('preset/save', {
           activate: true,
           preset: {
-            name: `我的预设 ${ui.state.presets.length + 1}`,
+            name: tr("我的预设 {0}", ui.state.presets.length + 1),
             maxTokens: Number($('#preset-max-tokens')?.value) || 4096,
             temperature: Number($('#preset-temp')?.value) ?? 0.85,
             maxContextChars: Number($('#preset-context')?.value) || 48000,
@@ -2152,15 +2213,15 @@ async function handleActionClick(btn) {
           }
         });
         ui.state = res;
-        showToast(`已新建预设「${res.preset.name}」`);
+        showToast(tr("已新建预设「{0}」", res.preset.name));
         render();
         return;
       }
 
       case 'preset-delete': {
-        if (!confirm('确认删除这个预设？')) return;
+        if (!confirm(tr("确认删除这个预设？"))) return;
         ui.state = await post('preset/delete', { id });
-        showToast('预设已删除');
+        showToast(tr("预设已删除"));
         render();
         return;
       }
@@ -2171,7 +2232,7 @@ async function handleActionClick(btn) {
           activate: true,
           persona: {
             id,
-            name: $('#persona-name')?.value || '旅人',
+            name: $('#persona-name')?.value || tr("旅人"),
             description: $('#persona-desc')?.value || ''
           }
         });
@@ -2181,7 +2242,7 @@ async function handleActionClick(btn) {
           ui.state = updated;
           ui.chat = updated.chat;
         }
-        showToast(`人设「${res.persona.name}」已保存`);
+        showToast(tr("人设「{0}」已保存", res.persona.name));
         render();
         return;
       }
@@ -2189,18 +2250,18 @@ async function handleActionClick(btn) {
       case 'persona-create': {
         const res = await post('persona/save', {
           activate: true,
-          persona: { name: `新身份 ${ui.state.personas.length + 1}`, description: '' }
+          persona: { name: tr("新身份 {0}", ui.state.personas.length + 1), description: '' }
         });
         ui.state = res;
-        showToast('已新建玩家人设');
+        showToast(tr("已新建玩家人设"));
         render();
         return;
       }
 
       case 'persona-delete': {
-        if (!confirm('确认删除该人设？')) return;
+        if (!confirm(tr("确认删除该人设？"))) return;
         ui.state = await post('persona/delete', { id });
-        showToast('人设已删除');
+        showToast(tr("人设已删除"));
         render();
         return;
       }
@@ -2209,43 +2270,43 @@ async function handleActionClick(btn) {
       case 'set-provider':
         ui.state = await post('settings/update', { activeProvider: val });
         ui.status = await post('status');
-        showToast(val === 'custom-api' ? '已切换至自定义 API（流式）通道' : '已切换至 MiniMax Code 账号额度通道');
+        showToast(val === 'custom-api' ? tr("已切换至自定义 API（流式）通道") : tr("已切换至 MiniMax Code 账号额度通道"));
         render();
         return;
 
       case 'refresh-host-models':
         ui.status = await post('provider/refresh-host-models');
-        showToast(`已刷新 MiniMax Code 模型列表（共 ${ui.status.hostModels?.models?.length || 0} 个）`);
+        showToast(tr("已刷新 MiniMax Code 模型列表（共 {0} 个）", ui.status.hostModels?.models?.length || 0));
         render();
         return;
 
       case 'apply-custom-bridge-model': {
         const customModel = ($('#bridge-custom-model')?.value || '').trim();
         if (!customModel) {
-          showToast('请输入 provider/model，例如 minimax/DeepSeek-Flash');
+          showToast(tr("请输入 provider/model，例如 minimax/DeepSeek-Flash"));
           return;
         }
         ui.state = await post('settings/update', { bridgeModel: customModel });
         ui.status = await post('status');
-        showToast(`已切换账号通道模型：${getHostModelLabel(customModel)}`);
+        showToast(tr("已切换账号通道模型：{0}", getHostModelLabel(customModel)));
         render();
         return;
       }
 
       case 'fill-api-preset': {
         const presetTemplates = {
-          'minimax-m4': { name: 'MiniMax 开放平台 · M4', baseUrl: 'https://api.minimaxi.com/v1', model: 'MiniMax-M4' },
-          'minimax-m31': { name: 'MiniMax 开放平台 · M3.1-Flash', baseUrl: 'https://api.minimaxi.com/v1', model: 'MiniMax-M3.1-Flash' },
+          'minimax-m4': { name: tr("MiniMax 开放平台 · M4"), baseUrl: 'https://api.minimaxi.com/v1', model: 'MiniMax-M4' },
+          'minimax-m31': { name: tr("MiniMax 开放平台 · M3.1-Flash"), baseUrl: 'https://api.minimaxi.com/v1', model: 'MiniMax-M3.1-Flash' },
           'deepseek-chat': { name: 'DeepSeek Chat', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-chat' },
           'deepseek-reasoner': { name: 'DeepSeek Reasoner (R1)', baseUrl: 'https://api.deepseek.com/v1', model: 'deepseek-reasoner' },
-          'ollama': { name: '本地 Ollama', baseUrl: 'http://127.0.0.1:11434/v1', model: 'deepseek-r1:14b' }
+          'ollama': { name: tr("本地 Ollama"), baseUrl: 'http://127.0.0.1:11434/v1', model: 'deepseek-r1:14b' }
         };
         const tpl = presetTemplates[val];
         if (tpl) {
           if ($('#api-name')) $('#api-name').value = tpl.name;
           if ($('#api-url')) $('#api-url').value = tpl.baseUrl;
           if ($('#api-model')) $('#api-model').value = tpl.model;
-          showToast(`已填入「${tpl.name}」模板，请确认 API Key 后点击「保存 API 配置」`);
+          showToast(tr("已填入「{0}」模板，请确认 API Key 后点击「保存 API 配置」", tpl.name));
         }
         return;
       }
@@ -2254,7 +2315,7 @@ async function handleActionClick(btn) {
         ui.state = await post('provider/save-profile', {
           profile: {
             id,
-            name: $('#api-name')?.value || '自定义 API',
+            name: $('#api-name')?.value || tr("自定义 API"),
             baseUrl: $('#api-url')?.value || '',
             apiKey: $('#api-key')?.value || '',
             model: $('#api-model')?.value || '',
@@ -2263,7 +2324,7 @@ async function handleActionClick(btn) {
           }
         });
         ui.status = await post('status');
-        showToast('自定义 API 配置已保存');
+        showToast(tr("自定义 API 配置已保存"));
         render();
         return;
       }
@@ -2271,7 +2332,7 @@ async function handleActionClick(btn) {
       case 'api-profile-create': {
         ui.state = await post('provider/save-profile', {
           profile: {
-            name: `新 API 通道 ${ui.state.settings.apiProfiles.length + 1}`,
+            name: tr("新 API 通道 {0}", ui.state.settings.apiProfiles.length + 1),
             baseUrl: 'https://api.minimaxi.com/v1',
             apiKey: '',
             model: 'MiniMax-M4',
@@ -2280,29 +2341,29 @@ async function handleActionClick(btn) {
           }
         });
         ui.status = await post('status');
-        showToast('已新增 API 配置');
+        showToast(tr("已新增 API 配置"));
         render();
         return;
       }
 
       case 'api-profile-delete': {
-        if (!confirm('确认删除这个 API 配置？')) return;
+        if (!confirm(tr("确认删除这个 API 配置？"))) return;
         ui.state = await post('provider/delete-profile', { id });
         ui.status = await post('status');
-        showToast('已删除 API 配置');
+        showToast(tr("已删除 API 配置"));
         render();
         return;
       }
 
       case 'api-profile-test': {
-        showToast('正在测试 API 连通性…');
+        showToast(tr("正在测试 API 连通性…"));
         const res = await post('provider/test-profile', {
           id,
           baseUrl: $('#api-url')?.value || '',
           apiKey: $('#api-key')?.value || '',
           model: $('#api-model')?.value || ''
         });
-        showToast(`✓ 连通成功（${res.latencyMs}ms · ${res.model}）：${res.sample}`);
+        showToast(tr("✓ 连通成功（{0}ms · {1}）：{2}", res.latencyMs, res.model, res.sample));
         return;
       }
 
@@ -2311,7 +2372,7 @@ async function handleActionClick(btn) {
         ui.modal = null;
         ui.classicDrawer = null;
         render();
-        showToast('已切换界面样式');
+        showToast(tr("已切换界面样式"));
         return;
 
       case 'set-backdrop':
@@ -2323,7 +2384,7 @@ async function handleActionClick(btn) {
         const wrap = btn.closest('.mt-sandbox-wrap');
         if (wrap) {
           const collapsed = wrap.classList.toggle('collapsed');
-          btn.textContent = collapsed ? '展开 ▼' : '收起 ▲';
+          btn.textContent = collapsed ? tr("展开 ▼") : tr("收起 ▲");
         }
         return;
       }
@@ -2338,7 +2399,7 @@ async function handleActionClick(btn) {
         });
         ui.state = res;
         if (res.chat) ui.chat = res.chat;
-        showToast(val === '1' ? '已开启本卡安全沙箱状态栏' : '已关闭本卡状态栏，仅保留纯文本折叠');
+        showToast(val === '1' ? tr("已开启本卡安全沙箱状态栏") : tr("已关闭本卡状态栏，仅保留纯文本折叠"));
         render();
         return;
       }
@@ -2376,7 +2437,7 @@ async function handleActionClick(btn) {
           ui.chat = res.chat;
           broadcastVariablesToSandboxes(res.chat.currentVariables);
         }
-        showToast('数值修改已保存，状态栏已同步刷新');
+        showToast(tr("数值修改已保存，状态栏已同步刷新"));
         render();
         return;
       }
@@ -2387,7 +2448,7 @@ async function handleActionClick(btn) {
         try {
           parsed = JSON.parse($('#vars-json-editor')?.value || '{}');
         } catch (err) {
-          showToast(`JSON 格式有误：${err.message}`);
+          showToast(tr("JSON 格式有误：{0}", err.message));
           return;
         }
         const res = await post('chat/vars-save', { id: ui.chat.id, variables: parsed });
@@ -2396,20 +2457,20 @@ async function handleActionClick(btn) {
           ui.chat = res.chat;
           broadcastVariablesToSandboxes(res.chat.currentVariables);
         }
-        showToast('数值 JSON 已保存并同步到状态栏');
+        showToast(tr("数值 JSON 已保存并同步到状态栏"));
         render();
         return;
       }
 
       case 'vars-reset': {
-        if (!ui.chat || !confirm('确认将当前故事的数值变量重置回角色卡开局初始值？')) return;
+        if (!ui.chat || !confirm(tr("确认将当前故事的数值变量重置回角色卡开局初始值？"))) return;
         const res = await post('chat/vars-reset', { id: ui.chat.id });
         ui.state = res;
         if (res.chat) {
           ui.chat = res.chat;
           broadcastVariablesToSandboxes(res.chat.currentVariables);
         }
-        showToast('已恢复为角色卡开局初始数值');
+        showToast(tr("已恢复为角色卡开局初始数值"));
         render();
         return;
       }
@@ -2448,8 +2509,8 @@ async function handleActionClick(btn) {
         const res = await post('regex/test', {
           rule: ruleDraft,
           sample,
-          charName: card?.name || '角色',
-          userName: ui.chat?.user || '旅人'
+          charName: card?.name || tr("角色"),
+          userName: ui.chat?.user || tr("旅人")
         });
         ui.modalData.rule = ruleDraft;
         ui.modalData.testSample = sample;
@@ -2463,7 +2524,7 @@ async function handleActionClick(btn) {
         const cardId = btn.dataset.cardId || ui.modalData?.cardId || ui.chat?.cardId || '';
         const rule = collectRegexFormDraft(ui.modalData?.rule);
         if (!rule.findRegex) {
-          showToast('请填写查找表达式');
+          showToast(tr("请填写查找表达式"));
           return;
         }
         const endpoint = scope === 'card' ? 'card/regex-save' : 'regex/save';
@@ -2471,13 +2532,13 @@ async function handleActionClick(btn) {
         ui.state = res;
         if (res.chat) ui.chat = res.chat;
         ui.modal = null;
-        showToast(`正则规则「${rule.scriptName}」已保存`);
+        showToast(tr("正则规则「{0}」已保存", rule.scriptName));
         render();
         return;
       }
 
       case 'regex-delete': {
-        if (!confirm('确认删除这条正则规则？')) return;
+        if (!confirm(tr("确认删除这条正则规则？"))) return;
         const scope = btn.dataset.scope || 'global';
         const cardId = btn.dataset.cardId || ui.chat?.cardId || '';
         const endpoint = scope === 'card' ? 'card/regex-delete' : 'regex/delete';
@@ -2485,7 +2546,7 @@ async function handleActionClick(btn) {
         ui.state = res;
         if (res.chat) ui.chat = res.chat;
         ui.modal = null;
-        showToast('规则已删除');
+        showToast(tr("规则已删除"));
         render();
         return;
       }
@@ -2532,7 +2593,7 @@ async function handleActionClick(btn) {
         const res = await post('chat/memory-save', payload);
         ui.state = res;
         ui.chat = res.chat;
-        showToast('💾 记忆摘要与作者注释已保存');
+        showToast(tr("💾 记忆摘要与作者注释已保存"));
         render();
         return;
       }
@@ -2545,7 +2606,7 @@ async function handleActionClick(btn) {
         });
         ui.state = res;
         ui.chat = res.chat;
-        showToast('📝 剧情随手记便签已保存');
+        showToast(tr("📝 剧情随手记便签已保存"));
         render();
         return;
       }
@@ -2554,17 +2615,17 @@ async function handleActionClick(btn) {
         if (!ui.chat || ui.summaryBusy) return;
         const conn = getConnectionSummary();
         if (!conn.ready) {
-          showToast(conn.banner || '请先连接模型通道后再总结前情');
+          showToast(conn.banner || tr("请先连接模型通道后再总结前情"));
           return;
         }
         ui.summaryBusy = true;
-        showToast('✨ 正在调用模型为您梳理近期前情摘要…');
+        showToast(tr("✨ 正在调用模型为您梳理近期前情摘要…"));
         render();
         try {
           const res = await post('chat/summarize', { id: ui.chat.id });
           ui.state = res;
           ui.chat = res.chat;
-          showToast('✨ 剧情摘要已生成并自动写入长篇记忆！');
+          showToast(tr("✨ 剧情摘要已生成并自动写入长篇记忆！"));
         } finally {
           ui.summaryBusy = false;
           render();
@@ -2575,8 +2636,8 @@ async function handleActionClick(btn) {
       case 'run-save-slot': {
         if (!ui.chat) return;
         const card = getCard(ui.chat.cardId);
-        const defaultName = `${ui.chat.group?.name || card?.name || '故事'} · 第${ui.chat.messages.length}楼`;
-        const entered = prompt('给这个进度存档起个名字（直接确定使用默认名称）：', defaultName);
+        const defaultName = tr("{0} · 第{1}楼", ui.chat.group?.name || card?.name || tr("故事"), ui.chat.messages.length);
+        const entered = prompt(tr("给这个进度存档起个名字（直接确定使用默认名称）："), defaultName);
         if (entered === null) return;
         await handleSlashSave(entered);
         return;
@@ -2597,21 +2658,21 @@ async function handleActionClick(btn) {
         ui.view = 'chat';
         ui.modal = null;
         ui.modalData = null;
-        showToast(`📂 已读取存档「${res.loadedSave?.title || ''}」并开启轻装续写对话！`);
+        showToast(tr("📂 已读取存档「{0}」并开启轻装续写对话！", res.loadedSave?.title || ''));
         render({ scrollBottom: true });
         scheduleWorldPreview();
         return;
       }
 
       case 'save-delete': {
-        if (!confirm('确认删除这个进度存档？原对话不会受影响。')) return;
+        if (!confirm(tr("确认删除这个进度存档？原对话不会受影响。"))) return;
         const res = await post('save/delete', { id });
         ui.state = res;
         if (ui.chat) {
           const refreshed = await post('chat/read', { id: ui.chat.id });
           ui.chat = refreshed.chat;
         }
-        showToast('存档已删除');
+        showToast(tr("存档已删除"));
         render();
         return;
       }
@@ -2644,7 +2705,7 @@ async function handleActionClick(btn) {
       case 'floor-search-next': {
         const hits = [...document.querySelectorAll('.msg-row.search-hit')];
         if (!hits.length) {
-          showToast('当前关键词未命中楼层');
+          showToast(tr("当前关键词未命中楼层"));
           return;
         }
         const target = hits[ui.floorHitIdx % hits.length];
@@ -2680,7 +2741,7 @@ async function handleActionClick(btn) {
           ui.chat = res.chat;
           ui.worldPreview = null;
           ui.view = 'chat';
-          showToast(`👥 群聊「${res.group.name}」已开启！`);
+          showToast(tr("👥 群聊「{0}」已开启！", res.group.name));
           render({ scrollBottom: true });
           scheduleWorldPreview();
         } else {
@@ -2688,18 +2749,18 @@ async function handleActionClick(btn) {
             const refreshed = await post('chat/read', { id: ui.chat.id });
             ui.chat = refreshed.chat;
           }
-          showToast(`👥 群聊房间「${res.group.name}」已保存`);
+          showToast(tr("👥 群聊房间「{0}」已保存", res.group.name));
           render();
         }
         return;
       }
 
       case 'group-delete': {
-        if (!confirm('确认删除这个群聊房间定义？（已产生的对话记录会保留）')) return;
+        if (!confirm(tr("确认删除这个群聊房间定义？（已产生的对话记录会保留）"))) return;
         ui.state = await post('group/delete', { id });
         ui.modal = null;
         ui.modalData = null;
-        showToast('群聊房间已删除');
+        showToast(tr("群聊房间已删除"));
         render();
         return;
       }
@@ -2735,7 +2796,7 @@ async function handleActionClick(btn) {
         ui.state = res;
         const refreshed = await post('chat/read', { id: ui.chat.id });
         ui.chat = refreshed.chat;
-        showToast(`群聊已切换为「${nextMode === 'random' ? '🎲 随机接话' : '🔄 顺序轮流'}」`);
+        showToast(tr("群聊已切换为「{0}」", nextMode === 'random' ? tr("🎲 随机接话") : tr("🔄 顺序轮流")));
         render();
         return;
       }
@@ -2801,7 +2862,7 @@ async function handleActionClick(btn) {
         if ($('#media-img-key')) media.imageApiKey = $('#media-img-key').value.trim();
         if ($('#media-img-size')) media.imageSize = $('#media-img-size').value;
         ui.state = await post('settings/update', { media });
-        showToast('🔊 语音、🎨 生图与 🎬 海螺视频配置已保存');
+        showToast(tr("🔊 语音、🎨 生图与 🎬 海螺视频配置已保存"));
         render();
         return;
       }
@@ -2824,7 +2885,7 @@ async function handleActionClick(btn) {
         if (!ui.chat) return;
         const promptText = ($('#img-gen-prompt')?.value || '').trim();
         if (!promptText) {
-          showToast('请填写生图描述词');
+          showToast(tr("请填写生图描述词"));
           return;
         }
         const provider = $('#img-modal-provider')?.value;
@@ -2833,7 +2894,7 @@ async function handleActionClick(btn) {
         ui.modal = null;
         ui.modalData = null;
         ui.imageBusyMsgId = id;
-        showToast('🎨 正在调用生图模型绘制插画…');
+        showToast(tr("🎨 正在调用生图模型绘制插画…"));
         render();
         try {
           const res = await post('media/image-generate', {
@@ -2846,7 +2907,7 @@ async function handleActionClick(btn) {
           });
           ui.state = res;
           if (res.chat) ui.chat = res.chat;
-          showToast('🎨 剧情插画已生成并保存！');
+          showToast(tr("🎨 剧情插画已生成并保存！"));
         } finally {
           ui.imageBusyMsgId = '';
           render();
@@ -2855,7 +2916,7 @@ async function handleActionClick(btn) {
       }
 
       case 'media-image-delete': {
-        if (!ui.chat || !confirm('确认移除这张剧情插画？')) return;
+        if (!ui.chat || !confirm(tr("确认移除这张剧情插画？"))) return;
         const res = await post('media/image-delete', {
           chatId: ui.chat.id,
           messageId: id,
@@ -2863,7 +2924,7 @@ async function handleActionClick(btn) {
         });
         ui.state = res;
         if (res.chat) ui.chat = res.chat;
-        showToast('已删除配图');
+        showToast(tr("已删除配图"));
         render();
         return;
       }
@@ -2891,7 +2952,7 @@ async function handleActionClick(btn) {
         if (!ui.chat) return;
         const promptText = ($('#vid-gen-prompt')?.value || '').trim();
         if (!promptText) {
-          showToast('请填写视频分镜与动作描述');
+          showToast(tr("请填写视频分镜与动作描述"));
           return;
         }
         const provider = $('#vid-modal-provider')?.value;
@@ -2915,14 +2976,14 @@ async function handleActionClick(btn) {
         if (res.job) {
           ui.videoJobs.set(id, res.job);
           ensureVideoPolling();
-          showToast('🎬 海螺视频任务已提交，生成期间你可以继续自由聊天，完成后会自动保存到当前楼层！');
+          showToast(tr("🎬 海螺视频任务已提交，生成期间你可以继续自由聊天，完成后会自动保存到当前楼层！"));
         }
         render();
         return;
       }
 
       case 'media-video-delete': {
-        if (!ui.chat || !confirm('确认移除这段生成的剧情视频？')) return;
+        if (!ui.chat || !confirm(tr("确认移除这段生成的剧情视频？"))) return;
         const res = await post('media/video-delete', {
           chatId: ui.chat.id,
           messageId: id,
@@ -2930,7 +2991,7 @@ async function handleActionClick(btn) {
         });
         ui.state = res;
         if (res.chat) ui.chat = res.chat;
-        showToast('已删除视频');
+        showToast(tr("已删除视频"));
         render();
         return;
       }
@@ -2953,7 +3014,7 @@ async function handleActionClick(btn) {
           input.value = next;
           input.focus();
         }
-        showToast('🎲 已将掷骰结果填入输入框');
+        showToast(tr("🎲 已将掷骰结果填入输入框"));
         return;
       }
 
@@ -2977,23 +3038,23 @@ async function handleActionClick(btn) {
         ui.state = res;
         ui.modal = null;
         ui.modalData = null;
-        showToast(`🧩 小挂件「${res.widget.name}」已保存`);
+        showToast(tr("🧩 小挂件「{0}」已保存", res.widget.name));
         render();
         return;
       }
 
       case 'widget-delete': {
-        if (!confirm('确认删除这个 DIY 小挂件？')) return;
+        if (!confirm(tr("确认删除这个 DIY 小挂件？"))) return;
         ui.state = await post('widget/delete', { id });
         ui.modal = null;
         ui.modalData = null;
-        showToast('挂件已删除');
+        showToast(tr("挂件已删除"));
         render();
         return;
       }
     }
   } catch (err) {
-    showToast(err.message || '操作失败');
+    showToast(err.message || tr("操作失败"));
   }
 }
 
@@ -3014,8 +3075,8 @@ async function handleFieldChange(el) {
     } else if (kind === 'set-bridge-model') {
       ui.state = await post('settings/update', { bridgeModel: el.value });
       ui.status = await post('status');
-      const lbl = el.value === 'follow-session' ? '跟随主窗口会话模型' : getHostModelLabel(el.value);
-      showToast(`已切换模型：${lbl}`);
+      const lbl = el.value === 'follow-session' ? tr("跟随主窗口会话模型") : getHostModelLabel(el.value);
+      showToast(tr("已切换模型：{0}", lbl));
       render();
     } else if (kind === 'select-api-profile') {
       ui.state = await post('settings/update', { activeApiProfileId: el.value });
@@ -3032,7 +3093,7 @@ async function handleFieldChange(el) {
       render();
     } else if (kind === 'set-global-sandbox') {
       ui.state = await post('settings/update', { enableSandboxHtml: Boolean(el.checked) });
-      showToast(el.checked ? '已全局允许沙箱状态栏渲染' : '已全局关闭沙箱状态栏渲染');
+      showToast(el.checked ? tr("已全局允许沙箱状态栏渲染") : tr("已全局关闭沙箱状态栏渲染"));
       render();
     } else if (kind === 'toggle-regex') {
       const scope = el.dataset.scope || 'global';
@@ -3045,7 +3106,7 @@ async function handleFieldChange(el) {
       });
       ui.state = res;
       if (res.chat) ui.chat = res.chat;
-      showToast(el.checked ? '已启用正则规则' : '已停用正则规则');
+      showToast(el.checked ? tr("已启用正则规则") : tr("已停用正则规则"));
       render();
     } else if (kind === 'world-budget' && ui.chat) {
       const prefs = structuredClone(ui.chat.world || { budget: 8000, modes: {}, extraBookIds: [], disabledBookIds: [] });
@@ -3072,7 +3133,7 @@ async function handleFieldChange(el) {
       render();
     }
   } catch (err) {
-    showToast(err.message || '设置更新失败');
+    showToast(err.message || tr("设置更新失败"));
   }
 }
 
@@ -3085,8 +3146,8 @@ function handleFieldInput(el) {
     const tip = $('#preset-max-tokens-tip');
     if (tip) {
       tip.textContent = val <= 1024
-        ? '⚠️ 1024 以下容易在长卡思考时耗尽上限导致空回复'
-        : '✓ 4096+ 可保障长角色卡思考与正文完整输出';
+        ? tr("⚠️ 1024 以下容易在长卡思考时耗尽上限导致空回复")
+        : tr("✓ 4096+ 可保障长角色卡思考与正文完整输出");
       tip.style.color = val <= 1024 ? 'var(--warn)' : 'var(--ok)';
     }
   } else if (kind === 'preset-temp') {
@@ -3112,7 +3173,7 @@ function handleFieldInput(el) {
     });
     const statusEl = $('#floor-search-status');
     if (statusEl) {
-      statusEl.textContent = ui.floorSearch.trim() ? `命中 ${hits.size} 楼` : '输入关键词查找';
+      statusEl.textContent = ui.floorSearch.trim() ? tr("命中 {0} 楼", hits.size) : tr("输入关键词查找");
     }
   } else if (kind === 'save-slot-filter') {
     const start = el.selectionStart;
@@ -3162,7 +3223,7 @@ document.addEventListener('change', e => {
 
 document.addEventListener('input', e => {
   if (e.target.id === 'export-dir-input') {
-    $('#export-dir-preview').textContent = '保存至：' + (e.target.value.trim() || '（未选择）');
+    $('#export-dir-preview').textContent = tr("保存至：") + (e.target.value.trim() || tr("（未选择）"));
     return;
   }
   if (e.isComposing) return;
@@ -3186,7 +3247,7 @@ $('#avatar-file-input').addEventListener('change', e => {
   e.target.value = '';
   if (!file || ui.modal !== 'card-editor') return;
   if (!/\.png$/i.test(file.name) && file.type !== 'image/png') {
-    return showToast('角色立绘封面请使用 PNG 格式图片');
+    return showToast(tr("角色立绘封面请使用 PNG 格式图片"));
   }
   const reader = new FileReader();
   reader.onload = () => {
@@ -3206,7 +3267,7 @@ function collectRegexFormDraft(baseRule) {
   const maxRaw = $('#rx-max-depth')?.value ?? '';
   return {
     ...(baseRule || {}),
-    scriptName: ($('#rx-name')?.value || '').trim() || '未命名规则',
+    scriptName: ($('#rx-name')?.value || '').trim() || tr("未命名规则"),
     disabled: !$('#rx-enabled')?.checked,
     markdownOnly: mode === 'display',
     promptOnly: mode === 'prompt',
@@ -3223,7 +3284,7 @@ $('#regex-file-input').addEventListener('change', e => {
   e.target.value = '';
   if (!file) return;
   if (file.size > 4 * 1024 * 1024) {
-    return showToast('正则规则文件不能超过 4 MB');
+    return showToast(tr("正则规则文件不能超过 4 MB"));
   }
   const reader = new FileReader();
   reader.onload = async () => {
@@ -3238,10 +3299,10 @@ $('#regex-file-input').addEventListener('change', e => {
       });
       ui.state = res;
       if (res.chat) ui.chat = res.chat;
-      showToast(`成功导入 ${res.importedCount || 0} 条正则规则`);
+      showToast(tr("成功导入 {0} 条正则规则", res.importedCount || 0));
       render();
     } catch (err) {
-      showToast(err.message || '无法识别该正则 JSON 文件');
+      showToast(err.message || tr("无法识别该正则 JSON 文件"));
     }
   };
   reader.readAsText(file, 'utf8');
@@ -3252,7 +3313,7 @@ $('#preset-file-input').addEventListener('change', e => {
   e.target.value = '';
   if (!file) return;
   if (file.size > 4 * 1024 * 1024) {
-    return showToast('预设 JSON 文件不能超过 4 MB');
+    return showToast(tr("预设 JSON 文件不能超过 4 MB"));
   }
   const reader = new FileReader();
   reader.onload = async () => {
@@ -3264,10 +3325,10 @@ $('#preset-file-input').addEventListener('change', e => {
         activate: true
       });
       ui.state = res;
-      showToast(`🎛️ 已成功导入并启用预设「${res.preset?.name || file.name}」`);
+      showToast(tr("🎛️ 已成功导入并启用预设「{0}」", res.preset?.name || file.name));
       render();
     } catch (err) {
-      showToast(err.message || '无法识别该预设 JSON 文件');
+      showToast(err.message || tr("无法识别该预设 JSON 文件"));
     }
   };
   reader.readAsText(file, 'utf8');
@@ -3278,7 +3339,7 @@ $('#chat-backup-input').addEventListener('change', e => {
   e.target.value = '';
   if (!file) return;
   if (file.size > 16 * 1024 * 1024) {
-    return showToast('故事备份 JSON 文件不能超过 16 MB');
+    return showToast(tr("故事备份 JSON 文件不能超过 16 MB"));
   }
   const reader = new FileReader();
   reader.onload = async () => {
@@ -3290,11 +3351,11 @@ $('#chat-backup-input').addEventListener('change', e => {
       ui.worldPreview = null;
       ui.view = 'chat';
       ui.modal = null;
-      showToast(`📥 已恢复故事备份「${res.chat?.title || '故事'}」`);
+      showToast(tr("📥 已恢复故事备份「{0}」", res.chat?.title || tr("故事")));
       render({ scrollBottom: true });
       scheduleWorldPreview();
     } catch (err) {
-      showToast(err.message || '无法恢复该故事备份 JSON 文件');
+      showToast(err.message || tr("无法恢复该故事备份 JSON 文件"));
     }
   };
   reader.readAsText(file, 'utf8');
@@ -3314,6 +3375,7 @@ window.addEventListener('drop', e => {
 });
 
 async function boot() {
+  applyLanguage(document.documentElement.lang);
   try {
     await initApi();
     const [state, status] = await Promise.all([post('state'), post('status')]);
@@ -3325,8 +3387,8 @@ async function boot() {
     $('#app').innerHTML = `
       <div class="boot-screen">
         <div class="boot-mark">⚠️</div>
-        <h2>暂时无法连接 MiniMaxTavern 本机服务</h2>
-        <p>${escapeHtml(err.message || '请关闭轻应用后重新打开，或按 Ctrl + R 刷新')}</p>
+        <h2>${tr("暂时无法连接 MiniMaxTavern 本机服务")}</h2>
+        <p>${escapeHtml(err.message || tr("请关闭轻应用后重新打开，或按 Ctrl + R 刷新"))}</p>
       </div>
     `;
   }

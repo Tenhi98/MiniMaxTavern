@@ -1,3 +1,4 @@
+import { tr } from '../i18n.js';
 /**
  * renderer/regex.js
  * 前端显示阶段正则美化与原始标签兜底清理模块。
@@ -128,7 +129,7 @@ export function stripRawRichMarkup(text) {
   s = s.replace(/<StatusPlaceHolderImpl\s*\/?>/gi, '');
   s = s.replace(/<UpdateVariable(?:variable)?>([\s\S]*?)<\/UpdateVariable(?:variable)?>/gi, (_, inner) => {
     const patchCount = (inner.match(/"op"\s*:/g) || []).length;
-    const note = patchCount > 0 ? `变量已更新 (${patchCount} 项)` : '状态变量更新记录';
+    const note = patchCount > 0 ? tr('变量已更新 ({0} 项)', patchCount) : tr('状态变量更新记录');
     return `\n\n<details><summary>✦ ${note}</summary>\n\n\`\`\`json\n${inner.trim().slice(0, 6000)}\n\`\`\`\n</details>\n\n`;
   });
   return s;

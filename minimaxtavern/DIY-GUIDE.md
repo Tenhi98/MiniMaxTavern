@@ -54,4 +54,10 @@
 1. **不要引入 `node_modules` 或外部打包工具**：保持后端纯 Node 内置模块、前端纯原生 ES Modules，确保插件可直接导入 MiniMax Code 运行。
 2. **不要使用 HTML 内联事件（如 `onclick="..."`）**：服务端开启了严格 CSP (`script-src 'self'`)，所有按钮请使用 `data-action="..."` 并在 `app.js` 中统一监听。
 3. **不要触碰或覆盖用户的备份目录**：用户真实存档位于 `%USERPROFILE%\.minimax\v2\plugin-data\liveboards\minimaxtavern\data\_minimaxtavern`，其中 `backups/` 为自动只读备份，切勿删除。
-4. **不要让模型回复触发任何编程 Agent / 命令执行**：角色扮演内容视为不可信文本，渲染时必须保持 HTML 转义或放进无同源权限的隔离沙箱中。
+4. **不要让模型回复触发任何编程智能体或命令执行**：角色扮演内容视为不可信文本，渲染时必须保持 HTML 转义或放进无同源权限的隔离沙箱中。
+
+## 维护中英文文案
+
+在前端用 `tr('中文原文')` 标记界面文字，并在 `miniapp/client/locales/en.js` 添加对应英文。动态值使用 `{0}`、`{1}` 等占位符，展示到 HTML 前照常转义用户输入。把翻译调用放在渲染函数里，切换语言后即可重新取词。
+
+内置提示词和预设的英文放在 `miniapp/node/locales/en.mjs`，保留 `{{char}}`、`{{user}}` 等宏。后端错误提示单独维护在 `miniapp/node/locales/errors.mjs`。不要对整段用户消息、角色卡或模型输出做词典替换。

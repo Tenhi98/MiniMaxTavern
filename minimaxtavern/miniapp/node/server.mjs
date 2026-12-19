@@ -12,6 +12,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { resolvePairKey } from './providers/account-bridge.mjs';
 import { createBridgeClient } from './providers/bridge-client.mjs';
+import { serviceError } from './locales/errors.mjs';
 import { createTavern } from './tavern.mjs';
 
 const CLIENT_DIR = fileURLToPath(new URL('../client/', import.meta.url));
@@ -125,8 +126,10 @@ export async function start({ listen, dataDir, signal, logger, bridgePort = 1865
   const avatarEtags = new WeakMap();
 
   const server = createServer(async (req, res) => {
+    const translateError = message => serviceError(tavern.store.getSettingsRaw().language, message);
     const sendJson = (code, data) => {
       if (res.headersSent) return;
+      if (code >= 400 && data.error) data.error = translateError(data.error);
       res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8' });
       res.end(JSON.stringify(data));
     };
@@ -149,7 +152,7 @@ export async function start({ listen, dataDir, signal, logger, bridgePort = 1865
         }
 
         if (pathname === '/health') {
-          return sendJson(200, { ok: true, name: 'MiniMaxTavern', version: '2.2.0' });
+          return sendJson(200, { ok: true, name: 'MiniMaxTavern', version: '2.3.0' });
         }
 
         if (/^\/api\/avatar\/[a-zA-Z0-9_-]{4,80}$/.test(pathname)) {
@@ -267,7 +270,10 @@ export async function start({ listen, dataDir, signal, logger, bridgePort = 1865
 
         const asset = resolveClientAsset(pathname);
         if (asset) {
-          const bytes = fs.readFileSync(asset.fullPath);
+          let bytes = fs.readFileSync(asset.fullPath);
+          if (asset.contentType.startsWith('text/html') && tavern.store.getSettingsRaw().language === 'en') {
+            bytes = bytes.toString('utf8').replace('lang="zh-CN"', 'lang="en"');
+          }
           res.writeHead(200, { 'Content-Type': asset.contentType });
           return res.end(bytes);
         }
@@ -312,7 +318,7 @@ export async function start({ listen, dataDir, signal, logger, bridgePort = 1865
         try {
           await tavern.generateTurn(body, emit);
         } catch (err) {
-          emit('error', { error: err.message || '生成回复失败' });
+          emit('error', { error: translateError(err.message || '生成回复失败') });
         } finally {
           if (!res.writableEnded) res.end();
         }

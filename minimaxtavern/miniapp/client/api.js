@@ -1,3 +1,4 @@
+import { tr } from './i18n.js';
 /**
  * api.js
  * 前端与本地 MiniMaxTavern 后端通信层（自动附带 CSRF 令牌 + 原生 SSE 流式接收 + AbortSignal 支持）。
@@ -7,7 +8,7 @@ let csrfToken = '';
 
 export async function initApi() {
   const res = await fetch('/csrf-token', { cache: 'no-store' });
-  if (!res.ok) throw new Error('无法初始化窗口安全令牌');
+  if (!res.ok) throw new Error(tr("无法初始化窗口安全令牌"));
   const data = await res.json();
   csrfToken = data.token;
   return csrfToken;
@@ -24,7 +25,7 @@ export async function post(action, payload = {}) {
   });
   const json = await res.json().catch(() => null);
   if (!res.ok || !json) {
-    throw new Error(json?.error || `请求失败（HTTP ${res.status}），请重试或刷新`);
+    throw new Error(json?.error || tr("请求失败（HTTP {0}），请重试或刷新", res.status));
   }
   return json;
 }
@@ -47,7 +48,7 @@ export async function streamGenerate(payload, { signal, onStart, onStage, onDelt
     });
   } catch (err) {
     if (err?.name === 'AbortError' || signal?.aborted) {
-      const stoppedPayload = { message: '已停止本次生成，草稿已保留' };
+      const stoppedPayload = { message: tr("已停止本次生成，草稿已保留") };
       onStopped?.(stoppedPayload);
       return { stopped: true, ...stoppedPayload };
     }
@@ -56,7 +57,7 @@ export async function streamGenerate(payload, { signal, onStart, onStage, onDelt
 
   if (!res.ok) {
     const errJson = await res.json().catch(() => null);
-    throw new Error(errJson?.error || `生成请求失败（HTTP ${res.status}）`);
+    throw new Error(errJson?.error || tr("生成请求失败（HTTP {0}）", res.status));
   }
 
   const reader = res.body.getReader();
@@ -79,7 +80,7 @@ export async function streamGenerate(payload, { signal, onStart, onStage, onDelt
       stoppedData = { stopped: true, ...parsed };
       onStopped?.(parsed);
     } else if (eventName === 'error') {
-      errorMsg = parsed.error || '生成回复失败';
+      errorMsg = parsed.error || tr("生成回复失败");
       onError?.(errorMsg);
     }
   };
@@ -107,7 +108,7 @@ export async function streamGenerate(payload, { signal, onStart, onStage, onDelt
     }
   } catch (err) {
     if (err?.name === 'AbortError' || signal?.aborted) {
-      const stoppedPayload = { message: '已停止本次生成，草稿已保留' };
+      const stoppedPayload = { message: tr("已停止本次生成，草稿已保留") };
       onStopped?.(stoppedPayload);
       return { stopped: true, ...stoppedPayload };
     }

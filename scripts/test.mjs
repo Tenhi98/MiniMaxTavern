@@ -71,7 +71,7 @@ function walkFiles(dir, out = []) {
   assert.deepEqual(hooksJson, { modules: ['./register.tsx'] }, 'hooks.json must strictly use {"modules":["./register.tsx"]}');
 
   const miniappJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'minimaxtavern', 'miniapp', 'miniapp.json'), 'utf8'));
-  assert.equal(miniappJson.permissions, undefined, 'MiniApp manifest must declare zero coding-agent permissions');
+  assert.equal(miniappJson.permissions, undefined, 'MiniApp manifest must declare zero coding tool permissions');
 
   const bridgeSrc = fs.readFileSync(path.join(ROOT, 'minimaxtavern-bridge', 'hooks', 'register.tsx'), 'utf8');
   const usedCtxApis = [...new Set(bridgeSrc.match(/ctx\.\w+\.\w+/g) || [])].sort();
@@ -82,7 +82,7 @@ function walkFiles(dir, out = []) {
     'ctx.model.complete',
     'ctx.session.id',
     'ctx.session.model'
-  ], 'Bridge extension must only call approved non-agent ctx APIs');
+  ], 'Bridge extension must only call approved context APIs');
   const clientScanDirs = [
     path.join(ROOT, 'minimaxtavern', 'miniapp', 'client', 'renderer'),
     path.join(ROOT, 'minimaxtavern', 'miniapp', 'client', 'panels')
@@ -96,7 +96,7 @@ function walkFiles(dir, out = []) {
       assert.ok(!/SillyTavern/i.test(cleanedLabel), `Unexpected SillyTavern ref in ${file}`);
     }
   }
-  console.log('[PASS 1/12] 零 SillyTavern / 零外部依赖 / 插件 ASCII 规范与扩展白名单审计通过');
+  console.log('[PASS 1/13] 零 SillyTavern / 零外部依赖 / 插件 ASCII 规范与扩展白名单审计通过');
 }
 
 // =====================================================================
@@ -119,7 +119,7 @@ function walkFiles(dir, out = []) {
   corrupted[45] ^= 0xff;
   assert.throws(() => readPNGCard(corrupted), /CRC|校验/);
   assert.throws(() => readPNGCard(Buffer.from('not a png')), /PNG/);
-  console.log('[PASS 2/12] 纯 JS CRC32 PNG CCv2/CCv3 读写与损坏防护通过');
+  console.log('[PASS 2/13] 纯 JS CRC32 PNG CCv2/CCv3 读写与损坏防护通过');
 }
 
 // =====================================================================
@@ -144,12 +144,13 @@ function walkFiles(dir, out = []) {
   assert.equal(res.options[1].title, '宗门大比');
   assert.ok(res.options[1].text.includes('{{user}}'));
   assert.ok(!res.options[1].text.includes('StatusPlaceHolderImpl'));
-  console.log('[PASS 3/12] 多开场白与 HTML 选单安全提取通过');
+  console.log('[PASS 3/13] 多开场白与 HTML 选单安全提取通过');
 }
 
 // =====================================================================
 // Setup Temp Data Dir with Legacy M1 stories.json for Migration Test
 // =====================================================================
+fs.mkdirSync(path.join(ROOT, '.tools'), { recursive: true });
 const tmpRoot = fs.mkdtempSync(path.join(ROOT, '.tools', 'v2test-'));
 const legacyDir = path.join(tmpRoot, 'data', '_minimaxtavern');
 fs.mkdirSync(legacyDir, { recursive: true });
@@ -478,7 +479,7 @@ try {
   // Verify avatar route works for migrated PNG card
   const avRes = await fetch(`${baseUrl}/api/avatar/${legacyPngId}`);
   assert.equal(avRes.status, 200);
-  console.log('[PASS 4/12] 旧版 stories.json 自动只读备份与无损迁移通过');
+  console.log('[PASS 4/13] 旧版 stories.json 自动只读备份与无损迁移通过');
 
   // =====================================================================
   // Test 5: Card Workshop + Independent Worldbook + Preset + Persona + Branch/Edit/Delete
@@ -583,16 +584,20 @@ try {
     }
   });
   assert.equal(customPreset.preset.maxTokens, 8192);
-  console.log('[PASS 5/12] 角色卡工坊/导出、多开场白、独立+内置世界书与预设管理通过');
+  console.log('[PASS 5/13] 角色卡工坊/导出、多开场白、独立+内置世界书与预设管理通过');
 
   // =====================================================================
   // Test 6: Bridge v2 Protocol (Transpiled register.tsx + Long-Card Diagnostics + Security)
   // =====================================================================
-  const tsMod = await import('../_archive/handover/tavern-shell/node_modules/typescript/lib/typescript.js');
-  const ts = tsMod.default;
+  // The bridge contains erasable types and one named export. Keep tests
+  // self-contained on Node 22.13+ without a separate TypeScript installation.
+  const { stripTypeScriptTypes } = await import('node:module');
+  function compileBridge(source) {
+    return stripTypeScriptTypes(source).replace('export const register', 'exports.register');
+  }
   const rawBridgeTs = fs.readFileSync(path.join(ROOT, 'minimaxtavern-bridge', 'hooks', 'register.tsx'), 'utf8')
     .replace('MT-PAIR-PLACEHOLDER', pairKey);
-  const compiledJs = ts.transpile(rawBridgeTs, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
+  const compiledJs = compileBridge(rawBridgeTs);
   const sandbox = { exports: {}, AbortController, AbortSignal };
   vm.runInNewContext(compiledJs, sandbox);
 
@@ -835,7 +840,7 @@ try {
     try {
       const dsTs = fs.readFileSync(path.join(ROOT, 'minimaxtavern-bridge', 'hooks', 'register.tsx'), 'utf8')
         .replace('MT-PAIR-PLACEHOLDER', dsPairKey);
-      const dsJs = ts.transpile(dsTs, { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022 });
+      const dsJs = compileBridge(dsTs);
       const dsSandbox = { exports: {}, AbortController, AbortSignal };
       vm.runInNewContext(dsJs, dsSandbox);
 
@@ -878,7 +883,7 @@ try {
     }
   }
 
-  console.log('[PASS 6/12] 账号连接桥 v3（跨模型 DeepSeek/M3.1 切换、非 minimax 会话、长卡 8192、触顶/不可用诊断、真·秒停取消、防重放）通过');
+  console.log('[PASS 6/13] 账号连接桥 v3（跨模型 DeepSeek/M3.1 切换、非 minimax 会话、长卡 8192、触顶/不可用诊断、真·秒停取消、防重放）通过');
 
   // =====================================================================
   // Test 7: Channel 2 Custom API (SSE Streaming + Swipe Regenerate + Continue + Edit + Branch + Delete)
@@ -946,7 +951,7 @@ try {
     truncateAfter: true
   });
   assert.equal(truncated.chat.messages.length, 1);
-  console.log('[PASS 7/12] 自定义 API SSE 流式输出、Swipe 换一条、重摇、续写、编辑、分支与删楼通过');
+  console.log('[PASS 7/13] 自定义 API SSE 流式输出、Swipe 换一条、重摇、续写、编辑、分支与删楼通过');
 
   // =====================================================================
   // Test 8: HTTP Server Security, Static Assets & Clean Disposal
@@ -991,7 +996,7 @@ try {
   const savedProf = stateAfter.settings.apiProfiles.find(p => p.id === mockProfId);
   assert.equal(savedProf.hasApiKey, true);
   assert.ok(!JSON.stringify(stateAfter).includes('sk-test-1234567890'), 'Raw API key must never leak in public state');
-  console.log('[PASS 8/12] 静态资源、CSRF 校验、路径穿越防护、密钥脱敏通过');
+  console.log('[PASS 8/13] 静态资源、CSRF 校验、路径穿越防护、密钥脱敏通过');
 
   // =====================================================================
   // Test 9: Phase 2 Complex Card Compatibility (Regex + Sandboxed HTML + MVU Variables)
@@ -1224,7 +1229,7 @@ _.assign('玩家', '称号', '夜巡者');
   assert.ok(applyRegexRules('[a]', [{ findRegex: '/\\[a\\]/g', replaceString: 'b', placement: [2], markdownOnly: true }], { mode: 'display' }) === 'b');
   assert.ok(!stripRawRichMarkup('<StatusPlaceHolderImpl/>正文').includes('StatusPlaceHolderImpl'));
 
-  console.log('[PASS 9/12] 第二阶段复杂卡兼容（MVU 变量解析/回溯/编辑 + 深度正则清洗 + 零外传沙箱状态栏 + 规则导入导出）通过');
+  console.log('[PASS 9/13] 第二阶段复杂卡兼容（MVU 变量解析/回溯/编辑 + 深度正则清洗 + 零外传沙箱状态栏 + 规则导入导出）通过');
 
   // =====================================================================
   // Test 10: Stage 3 (Community Preset IO + Author Note Depth + Prompt Preview + Summary & /存档 /读取存档 + Export/Restore)
@@ -1310,7 +1315,7 @@ _.assign('玩家', '称号', '夜巡者');
   await api('chat/delete', { id: importedBackupRes.chat.id });
   await api('save/delete', { id: sumSaveRes.saveSlot.id });
   await api('preset/delete', { id: presetImpRes.preset.id });
-  console.log('[PASS 10/12] 第三阶段（社区预设导入导出 + 作者注释深度 + 发前透视 + 自动摘要与 /存档 /读取存档 + TXT/MD/JSON 导出恢复）通过');
+  console.log('[PASS 10/13] 第三阶段（社区预设导入导出 + 作者注释深度 + 发前透视 + 自动摘要与 /存档 /读取存档 + TXT/MD/JSON 导出恢复）通过');
 
   // =====================================================================
   // Test 11: Stage 4 Multi-Character Group Chat (Targeted/Sequential/Random + User-Only + Group /存档)
@@ -1375,7 +1380,7 @@ _.assign('玩家', '称号', '夜巡者');
   await api('chat/delete', { id: groupChatId });
   await api('save/delete', { id: grpCheckpoint.saveSlot.id });
   await api('group/delete', { id: grpSaveRes.group.id });
-  console.log('[PASS 11/12] 第四阶段多角色群聊（指定角色发言 + 顺序轮换 + 仅发玩家发言 + 群聊 /存档 /读取存档）通过');
+  console.log('[PASS 11/13] 第四阶段多角色群聊（指定角色发言 + 顺序轮换 + 仅发玩家发言 + 群聊 /存档 /读取存档）通过');
 
   // =====================================================================
   // Test 12: Stage 4 Multimodal (TTS / Scene Images / Media Auth) & DIY Sandbox Widgets
@@ -1543,7 +1548,94 @@ _.assign('玩家', '称号', '夜巡者');
   assert.equal(rolled.rolls.length, 2);
   assert.equal(rolled.modifier, 3);
   assert.ok(rolled.total >= 5 && rolled.total <= 15);
-  console.log('[PASS 12/12] 第四阶段多模态（免费/云端 TTS + 手动配图与媒体接口 + API 密钥脱敏 + DIY 安全挂件与掷骰工具）通过');
+  console.log('[PASS 12/13] 第四阶段多模态（免费/云端 TTS + 手动配图与媒体接口 + API 密钥脱敏 + DIY 安全挂件与掷骰工具）通过');
+
+  // Test 13: bilingual UI, defaults, prompt paths and data integrity.
+  {
+    const { setLocale, tr, loreReason } = await import('../minimaxtavern/miniapp/client/i18n.js');
+    const { default: english } = await import('../minimaxtavern/miniapp/client/locales/en.js');
+    const { default: prompts } = await import('../minimaxtavern/miniapp/node/locales/en.mjs');
+    const { serviceError } = await import('../minimaxtavern/miniapp/node/locales/errors.mjs');
+    const { renderProviderStylePanel } = await import('../minimaxtavern/miniapp/client/panels/workbench.js');
+    const { createStore } = await import('../minimaxtavern/miniapp/node/storage/store.mjs');
+
+    const markers = text => (text.match(/\{\d+\}|\{\{\w+\}\}/g) || []).sort();
+    for (const catalog of [english, prompts]) {
+      for (const [key, translation] of Object.entries(catalog)) {
+        assert.ok(translation.trim(), key);
+        assert.deepEqual(markers(translation), markers(key), key);
+      }
+    }
+    const before = await api('state');
+    assert.equal(before.settings.language, 'zh-CN');
+    const chineseChat = (await api('chat/read', { id: demoYunlan.chat.id })).chat;
+    const state = await api('settings/update', { language: 'en', activePresetId: 'preset-immersion' });
+    assert.equal(state.settings.language, 'en');
+    assert.equal((await api('settings/update', { language: 'invalid' })).settings.language, 'en');
+    assert.match(await (await fetch(baseUrl + '/tavern')).text(), /<html lang="en">/);
+    assert.deepEqual(state.personas, before.personas);
+    assert.deepEqual(state.cards, before.cards);
+    assert.deepEqual(state.presets.find(p => p.id === customPreset.preset.id), customPreset.preset);
+    assert.deepEqual((await api('chat/read', { id: chineseChat.id })).chat.messages, chineseChat.messages);
+    assert.equal((await api('card/save', { card: {} }, 400)).error, 'Enter a valid character name.');
+    assert.equal(serviceError('en', 'API 请求失败（HTTP 401）：供应商原文'), 'API request failed (HTTP 401) — 供应商原文');
+    assert.equal(serviceError('en', '文件名未匹配'), '文件名未匹配');
+    const invalid = await apiStream({ chatId: chineseChat.id, mode: 'send', text: '' });
+    assert.match(invalid.find(e => e.event === 'error').data.error, /Enter a message/);
+
+    setLocale('en');
+    assert.equal(tr('大厅'), 'Home');
+    assert.equal(tr('未知文案'), '未知文案');
+    assert.equal(tr('角色卡「{0}」已保存', '大厅 $& {0}'), 'Saved card “大厅 $& {0}”');
+    assert.equal(loreReason('命中「灯塔」 · 超出预算'), 'Matched “灯塔” · Over budget');
+    const status = await api('status');
+    assert.match(renderProviderStylePanel({ state, status }), /Modern \(default\)/);
+    assert.match(cardFileStem(null), /All-Cards/);
+    assert.match(rollDiceNotation('1d6').summary, /Rolled/);
+
+    const keeper = await api('card/demo', { sample: 'dengta' });
+    const inn = await api('card/demo', { sample: 'yunlan' });
+    const lamp = await api('card/demo', { sample: 'xingdeng' });
+    assert.equal(inn.card.name, 'Yunlan');
+    assert.notEqual(inn.card.id, demoYunlan.card.id);
+    const png = await fetch(baseUrl + '/api/card/export/' + lamp.card.id + '?format=png');
+    assert.equal(readPNGCard(Buffer.from(await png.arrayBuffer())).data.data.name, 'Starlight');
+    const preview = await api('chat/prompt-preview', { id: keeper.chat.id, text: 'What is the tide password?' });
+    assert.match(preview.flat.system, /in English/);
+    assert.match(preview.flat.system, /Brass Bell/);
+    assert.match(preview.flat.system, /白榆/);
+    assert.match(preview.messages[0].content, /in English/);
+    const group = await api('group/save', {
+      group: { name: 'Harbor', description: 'Nightfall', memberIds: [keeper.card.id, inn.card.id] },
+      startChat: true
+    });
+    const groupPreview = await api('chat/prompt-preview', { id: group.chat.id });
+    assert.match(groupPreview.flat.system, /Group chat · Harbor/);
+    assert.match(groupPreview.flat.system, /Group rules/);
+    await api('chat/summarize', { id: group.chat.id });
+    assert.match(mockOpenAiLastMessages[0].content, /summary in English/);
+
+    const preset = state.presets.find(p => p.id === 'preset-immersion');
+    await api('preset/save', { preset: { ...preset, maxTokens: 6000 } });
+    const other = state.presets.find(p => p.id === 'preset-light');
+    await api('preset/save', { preset: { ...other, systemPrompt: '我写的 {{char}}' } });
+    const restored = await api('settings/update', { language: 'zh-CN' });
+    const original = before.presets.find(p => p.id === preset.id);
+    assert.deepEqual(restored.presets.find(p => p.id === preset.id), { ...original, maxTokens: 6000 });
+    assert.equal(restored.presets.find(p => p.id === other.id).systemPrompt, '我写的 {{char}}');
+    assert.equal((await api('chat/read', { id: inn.chat.id })).chat.messages[0].swipes[0].text, inn.chat.messages[0].swipes[0].text);
+    setLocale('zh-CN');
+    assert.match(renderProviderStylePanel({ state: restored, status }), /现代沉浸三栏/);
+    assert.equal(tr('大厅'), '大厅');
+
+    const dir = path.join(tmpRoot, 'language-restart');
+    createStore(dir).updateSettings({ language: 'en' });
+    const reopened = createStore(dir);
+    assert.equal(reopened.getPublicSettings().language, 'en');
+    assert.equal(reopened.findPersona('persona-default').name, 'Traveler');
+    assert.equal(reopened.getPublicSettings().apiProfiles[0].name, 'MiniMax China');
+    console.log('[PASS 13/13] 中英文切换、语言持久化、示例卡、群聊、提示词、错误提示和用户内容保护通过');
+  }
 } finally {
   const disposeStart = Date.now();
   await instance.dispose();
@@ -1557,4 +1649,4 @@ _.assign('玩家', '称号', '夜巡者');
 // Confirm both main HTTP port and child bridge port are fully closed
 await assert.rejects(fetch(`${baseUrl}/health`));
 await assert.rejects(fetch(`http://127.0.0.1:${bridgePort}/poll`, { method: 'POST' }));
-console.log('\n🎉 全部 12 组离线自动化测试通过！');
+console.log('\n🎉 全部 13 组离线自动化测试通过！');

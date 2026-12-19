@@ -1,7 +1,8 @@
+import { tr, getLocale } from '../i18n.js';
 /**
  * renderer/tts.js
  * 角色语音朗读管理器：
- * - 默认使用系统免 Key 浏览器语音合成 (`window.speechSynthesis`，优先中文声线)
+ * - 默认使用系统免 Key 浏览器语音合成 (`window.speechSynthesis`，优先当前语言)
  * - 支持切换云端 OpenAI 兼容 TTS API (`/api/media/tts`)，绝不自动调用扣费
  */
 
@@ -27,13 +28,17 @@ export function cleanTextForSpeech(rawText) {
   return s;
 }
 
+function matchesLocale(voice) {
+  return voice.lang.toLowerCase().split(/[-_]/)[0] === getLocale().split('-')[0];
+}
+
 export function listBrowserVoices() {
   if (typeof window === 'undefined' || !('speechSynthesis' in window)) return [];
   try {
     const voices = window.speechSynthesis.getVoices() || [];
     return [...voices].sort((a, b) => {
-      const az = /^zh/i.test(a.lang) ? 0 : 1;
-      const bz = /^zh/i.test(b.lang) ? 0 : 1;
+      const az = matchesLocale(a) ? 0 : 1;
+      const bz = matchesLocale(b) ? 0 : 1;
       return az - bz || a.name.localeCompare(b.name);
     });
   } catch {
@@ -77,7 +82,7 @@ export async function speakText({ text, msgId, settings, onStateChange, fetchClo
 
   const cleaned = cleanTextForSpeech(text);
   if (!cleaned) {
-    throw new Error('该条消息暂无可朗读的文字内容');
+    throw new Error(tr("该条消息暂无可朗读的文字内容"));
   }
 
   const media = settings?.media || {};
@@ -111,16 +116,14 @@ export async function speakText({ text, msgId, settings, onStateChange, fetchClo
   if (typeof window === 'undefined' || !('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') {
     speakingMsgId = null;
     onStateChange?.(null);
-    throw new Error('当前内置浏览器不支持系统语音朗读，可在通道设置中改为云端 TTS API');
+    throw new Error(tr("当前内置浏览器不支持系统语音朗读，可在通道设置中改为云端 TTS API"));
   }
 
   const utter = new SpeechSynthesisUtterance(cleaned.slice(0, 3000));
   const voices = listBrowserVoices();
-  const matchedVoice = media.ttsVoiceName
-    ? voices.find(v => v.name === media.ttsVoiceName)
-    : voices.find(v => /^zh/i.test(v.lang));
+  const matchedVoice = voices.find(v => v.name === media.ttsVoiceName) || voices.find(matchesLocale);
   if (matchedVoice) utter.voice = matchedVoice;
-  utter.lang = matchedVoice?.lang || 'zh-CN';
+  utter.lang = matchedVoice?.lang || getLocale();
   utter.rate = Math.max(0.5, Math.min(2, Number(media.ttsRate) || 1));
   utter.pitch = Math.max(0.5, Math.min(2, Number(media.ttsPitch) || 1));
 
